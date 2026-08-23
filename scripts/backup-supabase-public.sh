@@ -31,6 +31,8 @@ PGSSLMODE="${PGSSLMODE:-require}" pg_dump \
   --format=plain \
   --no-owner \
   --no-privileges \
+  --quote-all-identifiers \
+  --encoding=UTF8 \
   --file="$backup_file"
 
 if [[ ! -s "$backup_file" ]]; then
@@ -40,3 +42,4 @@ fi
 
 sha256sum "$backup_file" > "$checksum_file"
 printf 'Backup created: %s\nChecksum file: %s\n' "$backup_file" "$checksum_file"
+printf 'Coverage: all public-schema DDL, custom ENUMs, triggers, sequences, and table data. Auth users and Storage objects require separate exports.\n'

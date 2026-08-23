@@ -65,3 +65,4 @@ supabase/.temp/
 supabase/.branches/
 backups/*
 !backups/.gitkeep
+offline-bundles/

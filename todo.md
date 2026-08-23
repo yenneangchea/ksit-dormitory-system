@@ -238,3 +238,11 @@
 - [x] Diagnose and repair missing Application-topic alerts for real student submission and Manager approval events, then verify production delivery.
 - [x] Add an environment-overridable Application-topic routing fallback for the approved KSITDormitory Supergroup when Vercel variables are absent at runtime.
 - [x] Attach the generated official application PDF to the Application-topic Telegram notification and verify production document delivery.
+- [x] Review and harden Windows and Unix public-schema backup and restore scripts with checksum and confirmation safeguards.
+- [x] Add portable offline bundle export scripts and ignored backup output directories.
+- [x] Write the offline recovery, local restoration, storage archival, and disaster-recovery operating guide.
+- [x] Audit committed secrets, client-side environment exposure, private-repository compatibility, and Supabase RLS authorization boundaries.
+- [x] Run Bash script validation and offline-bundle checksum verification, 92 backend regressions, the production frontend build, and Vercel health verification before the backup and security handoff.
+- [x] Investigate the Next.js `<Html>` prerender error; no source import exists, and the production build passes when run with `NODE_ENV=production`.
+- [ ] Run the PowerShell backup, restore, and offline-bundle scripts on a Windows or PowerShell-equipped workstation before their first operational use; this Linux environment has no PowerShell runtime.
+- [ ] Obtain explicit approval and a maintenance window before applying the reviewed production RLS/grant/function-hardening migration.
