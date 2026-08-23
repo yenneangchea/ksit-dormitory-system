@@ -245,4 +245,5 @@
 - [x] Run Bash script validation and offline-bundle checksum verification, 92 backend regressions, the production frontend build, and Vercel health verification before the backup and security handoff.
 - [x] Investigate the Next.js `<Html>` prerender error; no source import exists, and the production build passes when run with `NODE_ENV=production`.
 - [ ] Run the PowerShell backup, restore, and offline-bundle scripts on a Windows or PowerShell-equipped workstation before their first operational use; this Linux environment has no PowerShell runtime.
+- [ ] Confirm the intended GitHub repository visibility; the ready Vercel deployment reports the linked repository as public, so make it private only after confirming collaborator and Vercel integration access.
 - [ ] Obtain explicit approval and a maintenance window before applying the reviewed production RLS/grant/function-hardening migration.

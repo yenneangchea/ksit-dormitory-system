@@ -18,7 +18,7 @@ The live database has RLS enabled on all 16 audited KSIT `public` tables. Howeve
 | Protected CSV export | Script contained production URL/publishable-key fallbacks. | Medium | Removed all source-code credential and URL fallbacks; the script now requires server environment variables. |
 | Live RLS | RLS enabled on 16 KSIT public tables; only one policy found. | Medium | Prepared a reviewed least-privilege migration; approval required before production application. |
 | Database functions | `update_room_occupancy` has mutable `search_path`; `is_storage_staff()` is callable by `anon` and `authenticated` as `SECURITY DEFINER`. | Medium | Prepared function hardening statements in the reviewed migration. |
-| Vercel deployment | Private-repository deployment remains supported when project/commit authorization conditions are satisfied. | Low | Documented operational requirement. [3] |
+| GitHub/Vercel repository visibility | The ready Vercel deployment metadata reports the linked GitHub repository as `public`. Private-repository deployment is also supported when project/commit authorization conditions are satisfied. | Medium | Confirm the intended GitHub visibility; make the repository private only after confirming required collaborators and Vercel access remain available. [3] |
 
 ## Evidence collected
 
@@ -62,6 +62,7 @@ Before applying it, restore a current backup locally and run the four role dashb
 | GitHub repository | Keep the repository private. Enable branch protection on `main`, require pull-request review where practical, and keep GitHub secret scanning enabled. |
 | Vercel | Keep `SUPABASE_SERVICE_ROLE_KEY`, Telegram token, JWT secret, Google Drive key, and KHQR token in Vercel’s server-only environment variables; never prefix them with `NEXT_PUBLIC_`. |
 | Deployment identity | For private Git repositories, ensure the commit author is authorized for the connected Vercel project. Vercel protects private-repository deployments by checking project access. [3] |
+| Repository visibility | The production deployment currently identifies the linked GitHub repository as public. Review this deliberately; if it should be private, change visibility in GitHub only after verifying the Vercel integration and required collaborator access. |
 | Supabase | Use service-role credentials only in server execution. Use publishable/anon keys only where a browser-facing, policy-protected Supabase workflow is intentionally designed. |
 | Backups | Create database, source, and storage archives; verify checksums; test local restores; keep immutable copies encrypted and offline. |
 | Monitoring | Re-run Supabase Security Advisor after migrations and periodically review Vercel deployment logs and Telegram System Log notifications. |
