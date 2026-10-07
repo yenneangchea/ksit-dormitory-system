@@ -247,3 +247,5 @@
 - [ ] Run the PowerShell backup, restore, and offline-bundle scripts on a Windows or PowerShell-equipped workstation before their first operational use; this Linux environment has no PowerShell runtime.
 - [ ] Confirm the intended GitHub repository visibility; the ready Vercel deployment reports the linked repository as public, so make it private only after confirming collaborator and Vercel integration access.
 - [ ] Obtain explicit approval and a maintenance window before applying the reviewed production RLS/grant/function-hardening migration.
+
+- [x] Repair the Homepage CMS `news_posts.visibility` schema-cache mismatch with an idempotent compatibility migration and legacy-safe API writes.

@@ -1883,7 +1883,6 @@ async function createNewsPost(req, res, next) {
       image_url: String(image_url || '').trim() || null,
       external_url: String(external_url || '').trim() || null,
       is_visible: Boolean(is_visible),
-      visibility: Boolean(is_visible) ? 'public' : 'private',
       published_at: published_at || new Date().toISOString(),
       created_by: req.user.sub,
     }).select().single();
@@ -1907,7 +1906,6 @@ async function updateNewsPost(req, res, next) {
     if (external_url !== undefined) patch.external_url = String(external_url || '').trim() || null;
     if (is_visible !== undefined) {
       patch.is_visible = Boolean(is_visible);
-      patch.visibility = patch.is_visible ? 'public' : 'private';
     }
     if (published_at !== undefined) patch.published_at = published_at;
     const supabase = getSupabase();
