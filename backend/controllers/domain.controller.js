@@ -1,7 +1,11 @@
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
+const XLSX = require('xlsx');
+const PDFDocument = require('pdfkit');
 const { getSupabase } = require('../config/supabase');
+const { normalizePhoneNumber, phoneLookupCandidates } = require('../lib/phone-otp');
 const { exportMonthlyAttendanceToDrive, exportMonthlyBillingToDrive } = require('../services/syncManager.service');
+const { paymentNotification, maintenanceNotification, attendanceNotification } = require('../services/telegram.service');
 
 const KHR_PER_USD = Number(process.env.KHR_PER_USD || 4100);
 const ACTIVE_ASSIGNMENT_YEAR = process.env.ACTIVE_ACADEMIC_YEAR || '2025-2026';
@@ -74,6 +78,9 @@ function buildPublicAnnouncements(settings = {}, newsPosts = []) {
 const USER_FIELDS = 'id, telegram_id, role, full_name_khmer, full_name_latin, gender, phone, email, avatar_url, created_at, updated_at';
 const VALID_ROLES = ['admin', 'manager', 'teacher', 'student'];
 const VALID_GENDERS = ['male', 'female'];
+const RESET_REQUEST_FIELDS = 'id, user_id, email, reason, status, created_at, resolved_at, resolved_by';
+const ACADEMIC_MAJOR_FIELDS = 'id, academic_level, name_khmer, name_english, available_year_levels, is_active, created_at, updated_at';
+const ACADEMIC_MAJOR_AUDIT_FIELDS = 'id, major_id, admin_user_id, action, source, before_data, after_data, created_at';
 
 async function ensureAdminContinuity(supabase, targetUser, requestedRole) {
   if (!targetUser || targetUser.role !== 'admin' || requestedRole === 'admin') return;
@@ -92,6 +99,46 @@ function buildKhqrReference({ billId, studentId, amountKhr, billingMonth, roomId
 
   // A production Bakong gateway can replace this deterministic payload via the configured adapter.
   return `KSIT-KHQR|${process.env.KHQR_MERCHANT_ID || 'DEMO'}|${amountKhr.toFixed(0)}|${billingMonth}|${checksum}`;
+}
+
+function calculateUtilitySubsidy({ electricity_used_kwh, water_used_m3, electricity_rate_khr, water_rate_khr, trash_fee_khr, free_electricity_kwh, free_water_m3, active_students_count }) {
+  const electricityUsed = asNumber(electricity_used_kwh, 'Electricity usage');
+  const waterUsed = asNumber(water_used_m3, 'Water usage');
+  const electricRate = asNumber(electricity_rate_khr, 'Electricity rate');
+  const waterRate = asNumber(water_rate_khr, 'Water rate');
+  const trashFee = asNumber(trash_fee_khr, 'Trash fee');
+  const electricQuota = Math.max(0, asNumber(free_electricity_kwh, 'Free electricity quota'));
+  const waterQuota = Math.max(0, asNumber(free_water_m3, 'Free water quota'));
+  const activeStudents = asNumber(active_students_count, 'Active residents count');
+
+  if (electricityUsed < 0 || waterUsed < 0) throw fail('Current meter readings cannot be lower than previous readings.');
+  if (electricRate < 0 || waterRate < 0 || trashFee < 0) throw fail('Utility rates and fees cannot be negative.');
+  if (!Number.isInteger(activeStudents) || activeStudents < 1) throw fail('A utility bill cannot be generated until the room has active residents.', 409);
+
+  const subsidizedElectricity = Math.min(electricityUsed, electricQuota);
+  const subsidizedWater = Math.min(waterUsed, waterQuota);
+  const chargeableElectricity = Math.max(0, electricityUsed - electricQuota);
+  const chargeableWater = Math.max(0, waterUsed - waterQuota);
+  const totalElectricCost = chargeableElectricity * electricRate;
+  const totalWaterCost = chargeableWater * waterRate;
+  const totalAmount = totalElectricCost + totalWaterCost + trashFee;
+
+  return {
+    electricity_used_kwh: electricityUsed,
+    free_electricity_kwh: electricQuota,
+    subsidized_electricity_kwh: subsidizedElectricity,
+    chargeable_electricity_kwh: chargeableElectricity,
+    water_used_m3: waterUsed,
+    free_water_m3: waterQuota,
+    subsidized_water_m3: subsidizedWater,
+    chargeable_water_m3: chargeableWater,
+    total_electric_cost_khr: totalElectricCost,
+    total_water_cost_khr: totalWaterCost,
+    trash_fee_khr: trashFee,
+    total_amount_khr: totalAmount,
+    active_students_count: activeStudents,
+    split_amount_per_student_khr: Math.ceil(totalAmount / activeStudents),
+  };
 }
 
 async function getRoomByMagicQr(magicQrCode) {
@@ -121,6 +168,43 @@ async function getActiveAssignments(roomId) {
   return data || [];
 }
 
+async function getNotificationUser(supabase, userId) {
+  if (!userId) return null;
+  try {
+    const { data, error } = await supabase
+      .from('users')
+      .select('id, full_name_khmer, full_name_latin, role, phone')
+      .eq('id', userId)
+      .maybeSingle();
+    if (error) throw error;
+    return data || null;
+  } catch (error) {
+    console.error('Telegram notification user lookup failed.', error.message);
+    return null;
+  }
+}
+
+async function getNotificationRoom(supabase, roomId) {
+  if (!roomId) return null;
+  try {
+    const { data, error } = await supabase
+      .from('rooms')
+      .select('room_number, buildings(code, name)')
+      .eq('id', roomId)
+      .maybeSingle();
+    if (error) throw error;
+    return data || null;
+  } catch (error) {
+    console.error('Telegram notification room lookup failed.', error.message);
+    return null;
+  }
+}
+
+function notificationRoomLabel(room) {
+  const building = Array.isArray(room?.buildings) ? room.buildings[0] : room?.buildings;
+  return [building?.code || building?.name, room?.room_number].filter(Boolean).join(' / ');
+}
+
 function profileFromUser(user) {
   const profiles = user?.academic_profiles;
   return Array.isArray(profiles) ? profiles[0] || null : profiles || null;
@@ -129,6 +213,164 @@ function profileFromUser(user) {
 function applicationWithProfile(application, userOverride) {
   const user = userOverride || application?.users || null;
   return { ...application, users: user, academic_profiles: profileFromUser(user) };
+}
+
+function normalizeAcademicYear(value, label = 'Academic year') {
+  const year = Number(value);
+  if (!Number.isInteger(year) || year < 1 || year > 4) throw fail(`${label} must be a whole number from 1 through 4.`);
+  return year;
+}
+
+function normalizeYearLevels(value) {
+  const raw = Array.isArray(value) ? value : [];
+  const years = [...new Set(raw.map((year) => normalizeAcademicYear(year, 'Available year level')))].sort((a, b) => a - b);
+  if (years.length === 0) throw fail('Select at least one available year level.');
+  return years;
+}
+
+function normalizeBoolean(value, label = 'Status') {
+  if (typeof value === 'boolean') return value;
+  if (value === 'true') return true;
+  if (value === 'false') return false;
+  throw fail(`${label} must be true or false.`);
+}
+
+function normalizeMajorInput(input, { partial = false } = {}) {
+  const patch = {};
+  if (!partial || input.academic_level !== undefined) {
+    const academicLevel = String(input.academic_level || '').trim();
+    if (!academicLevel) throw fail('Academic level is required.');
+    patch.academic_level = academicLevel.slice(0, 160);
+  }
+  if (!partial || input.name_khmer !== undefined) {
+    const nameKhmer = String(input.name_khmer || '').trim();
+    if (!nameKhmer) throw fail('Major name in Khmer is required.');
+    patch.name_khmer = nameKhmer.slice(0, 255);
+  }
+  if (!partial || input.name_english !== undefined) {
+    const nameEnglish = String(input.name_english || '').trim();
+    if (!nameEnglish) throw fail('Major name in English is required.');
+    patch.name_english = nameEnglish.slice(0, 255);
+  }
+  if (!partial || input.available_year_levels !== undefined) patch.available_year_levels = normalizeYearLevels(input.available_year_levels);
+  if (!partial || input.is_active !== undefined) patch.is_active = normalizeBoolean(input.is_active, 'Major active status');
+  return patch;
+}
+
+function majorAuditSnapshot(major) {
+  if (!major) return null;
+  return {
+    id: major.id,
+    academic_level: major.academic_level,
+    name_khmer: major.name_khmer,
+    name_english: major.name_english,
+    available_year_levels: Array.isArray(major.available_year_levels) ? major.available_year_levels : [],
+    is_active: Boolean(major.is_active),
+  };
+}
+
+async function recordMajorAudit(supabase, { majorId = null, adminUserId, action, source = 'admin_ui', beforeData = null, afterData = null }) {
+  const { error } = await supabase.from('academic_major_audit_logs').insert({
+    major_id: majorId,
+    admin_user_id: adminUserId,
+    action,
+    source,
+    before_data: majorAuditSnapshot(beforeData),
+    after_data: majorAuditSnapshot(afterData),
+  });
+  if (error) throw error;
+}
+
+function importValue(row, keys) {
+  for (const key of keys) {
+    if (row[key] !== undefined && row[key] !== null && String(row[key]).trim() !== '') return row[key];
+  }
+  return undefined;
+}
+
+function parseImportYears(value) {
+  if (Array.isArray(value)) return value;
+  const text = String(value ?? '').trim();
+  if (!text) return [];
+  try {
+    const parsed = JSON.parse(text);
+    if (Array.isArray(parsed)) return parsed;
+  } catch (_error) {
+    // Fall back to the human-friendly CSV/Excel formats below.
+  }
+  return text.split(/[;,|]/).flatMap((part) => part.match(/[1-4]/g) || []).map(Number);
+}
+
+function parseImportBoolean(value) {
+  if (value === undefined || value === null || String(value).trim() === '') return true;
+  const normalized = String(value).trim().toLowerCase();
+  if (['true', '1', 'yes', 'active', 'សកម្ម'].includes(normalized)) return true;
+  if (['false', '0', 'no', 'inactive', 'អសកម្ម'].includes(normalized)) return false;
+  throw fail('Active status must be true/false, 1/0, yes/no, active/inactive, or Khmer equivalent.');
+}
+
+function normalizeImportedRow(row, rowNumber) {
+  try {
+    return normalizeMajorInput({
+      academic_level: importValue(row, ['academic_level', 'level', 'academicLevel', 'កម្រិតសិក្សា']),
+      name_khmer: importValue(row, ['name_khmer', 'major_khmer', 'majorKhmer', 'ជំនាញខ្មែរ']),
+      name_english: importValue(row, ['name_english', 'major_english', 'majorEnglish', 'ជំនាញអង់គ្លេស']),
+      available_year_levels: parseImportYears(importValue(row, ['available_year_levels', 'year_levels', 'years', 'availableYears', 'ឆ្នាំសិក្សា'])),
+      is_active: parseImportBoolean(importValue(row, ['is_active', 'active', 'status', 'ស្ថានភាព'])),
+    });
+  } catch (error) {
+    throw fail(`Row ${rowNumber}: ${error.message}`);
+  }
+}
+
+function parseMajorImportFile(file) {
+  if (!file?.buffer?.length) throw fail('Attach a CSV or Excel file to import.');
+  const filename = String(file.originalname || '').toLowerCase();
+  if (!/\.(csv|xlsx?|xlsm)$/.test(filename)) throw fail('Only .csv, .xlsx, .xls, or .xlsm files are supported.');
+  let workbook;
+  try {
+    workbook = XLSX.read(file.buffer, { type: 'buffer', cellDates: false, raw: false });
+  } catch (error) {
+    throw fail(`The spreadsheet could not be read: ${error.message}`);
+  }
+  const firstSheet = workbook.SheetNames[0];
+  if (!firstSheet) throw fail('The import file does not contain a worksheet.');
+  const rows = XLSX.utils.sheet_to_json(workbook.Sheets[firstSheet], { defval: '', raw: false });
+  if (!rows.length) throw fail('The import worksheet does not contain any data rows.');
+  if (rows.length > 500) throw fail('Import files are limited to 500 majors per upload.');
+  return rows.map((row, index) => normalizeImportedRow(row, index + 2));
+}
+
+async function resolveConfiguredMajor(supabase, { academic_level, academic_major_id, academic_year }, { activeOnly = true } = {}) {
+  const level = String(academic_level || '').trim();
+  const majorId = String(academic_major_id || '').trim();
+  const year = normalizeAcademicYear(academic_year);
+  if (!level || !majorId) throw fail('Academic level and major selection are required.');
+  let query = supabase.from('academic_majors').select(ACADEMIC_MAJOR_FIELDS).eq('id', majorId);
+  if (activeOnly) query = query.eq('is_active', true);
+  const { data: major, error } = await query.maybeSingle();
+  if (error) throw error;
+  if (!major) throw fail('The selected academic major is no longer available.', 409);
+  if (major.academic_level !== level) throw fail('The selected major does not belong to the selected academic level.');
+  if (!(major.available_year_levels || []).includes(year)) throw fail('The selected year level is not available for this academic major.');
+  return { major, academic_level: level, academic_major_id: major.id, academic_year: year };
+}
+
+async function upsertAcademicSelection(supabase, userId, selection) {
+  const resolved = await resolveConfiguredMajor(supabase, selection);
+  const { data, error } = await supabase
+    .from('academic_profiles')
+    .upsert({
+      user_id: userId,
+      academic_level: resolved.academic_level,
+      academic_major_id: resolved.academic_major_id,
+      major: resolved.major.name_khmer,
+      academic_year: resolved.academic_year,
+    }, { onConflict: 'user_id' })
+    .select('id, user_id, academic_level, academic_major_id, major, academic_year')
+    .single();
+  if (error) throw error;
+  return data;
 }
 
 async function getConfiguredUtilityRates(supabase) {
@@ -143,6 +385,8 @@ async function getConfiguredUtilityRates(supabase) {
     electricity_khr_per_kwh: Number.isFinite(Number(rates.electricity_khr_per_kwh)) ? Number(rates.electricity_khr_per_kwh) : 800,
     water_khr_per_m3: Number.isFinite(Number(rates.water_khr_per_m3)) ? Number(rates.water_khr_per_m3) : 1500,
     trash_khr_per_room: Number.isFinite(Number(rates.trash_khr_per_room)) ? Number(rates.trash_khr_per_room) : 10000,
+    free_electricity_kwh: Number.isFinite(Number(rates.free_electricity_kwh)) && Number(rates.free_electricity_kwh) >= 0 ? Number(rates.free_electricity_kwh) : 50,
+    free_water_m3: Number.isFinite(Number(rates.free_water_m3)) && Number(rates.free_water_m3) >= 0 ? Number(rates.free_water_m3) : 5,
   };
 }
 
@@ -151,7 +395,7 @@ async function listBuildings(req, res, next) {
     const supabase = getSupabase();
     const { data, error } = await supabase
       .from('buildings')
-      .select('id, code, name, gender_restriction, total_floors, description, created_at, rooms(id, room_number, floor_number, capacity, occupied_count, gender, assigned_major, assigned_year, status, magic_qr_code)')
+      .select('id, code, name, gender_restriction, total_floors, description, created_at, rooms(id, room_number, floor_number, capacity, occupied_count, gender, assigned_academic_level, assigned_academic_major_id, assigned_major, assigned_year, is_locked, status, magic_qr_code)')
       .order('code');
     if (error) throw error;
     res.json(publicPayload(data || []));
@@ -225,7 +469,7 @@ async function listRooms(req, res, next) {
     const supabase = getSupabase();
     let query = supabase
       .from('rooms')
-      .select('id, building_id, room_number, floor_number, capacity, occupied_count, gender, assigned_major, assigned_year, magic_qr_code, status, created_at, buildings(code, name)')
+      .select('id, building_id, room_number, floor_number, capacity, occupied_count, gender, assigned_academic_level, assigned_academic_major_id, assigned_major, assigned_year, is_locked, magic_qr_code, status, created_at, buildings(code, name)')
       .order('room_number');
     if (req.query.buildingId) query = query.eq('building_id', req.query.buildingId);
     if (req.query.status) query = query.eq('status', req.query.status);
@@ -269,7 +513,7 @@ async function createRoom(req, res, next) {
 
 async function updateRoom(req, res, next) {
   try {
-    const { building_id, room_number, floor_number, capacity, gender, assigned_major, assigned_year, status, regenerate_magic_qr } = req.body;
+    const { building_id, room_number, floor_number, capacity, gender, assigned_major, assigned_year, status, is_locked, regenerate_magic_qr } = req.body;
     const patch = {};
     if (building_id !== undefined) patch.building_id = building_id;
     if (room_number !== undefined) patch.room_number = String(room_number).trim();
@@ -289,6 +533,7 @@ async function updateRoom(req, res, next) {
       if (!['available', 'full', 'maintenance'].includes(status)) throw fail('Invalid room status.');
       patch.status = status;
     }
+    if (is_locked !== undefined) patch.is_locked = normalizeBoolean(is_locked, 'Room lock status');
     if (regenerate_magic_qr) patch.magic_qr_code = `KSIT:${crypto.randomUUID()}`;
     if (Object.keys(patch).length === 0) throw fail('Provide at least one room value to update.');
 
@@ -390,7 +635,7 @@ async function autoAssignApplication(req, res, next) {
     const supabase = getSupabase();
     const { data: application, error: applicationError } = await supabase
       .from('room_applications')
-      .select('id, user_id, academic_year_applied, status, users!room_applications_user_id_fkey(id, full_name_latin, full_name_khmer, gender, academic_profiles(major, academic_year))')
+      .select('id, user_id, academic_year_applied, status, users!room_applications_user_id_fkey(id, full_name_latin, full_name_khmer, gender, academic_profiles(academic_level, academic_major_id, major, academic_year))')
       .eq('id', req.params.applicationId)
       .single();
     if (applicationError || !application) throw fail('Application not found.', 404);
@@ -411,16 +656,23 @@ async function autoAssignApplication(req, res, next) {
 
     const { data: rooms, error: roomsError } = await supabase
       .from('rooms')
-      .select('id, building_id, room_number, floor_number, capacity, occupied_count, gender, assigned_major, assigned_year, status, buildings(code, name)')
+      .select('id, building_id, room_number, floor_number, capacity, occupied_count, gender, assigned_academic_level, assigned_academic_major_id, assigned_major, assigned_year, is_locked, status, buildings(code, name)')
       .eq('gender', student.gender)
-      .neq('status', 'maintenance');
+      .neq('status', 'maintenance')
+      .eq('is_locked', false);
     if (roomsError) throw roomsError;
 
     const candidates = (rooms || [])
       .filter((room) => room.occupied_count < room.capacity)
       .sort((a, b) => {
-        const aCohort = a.assigned_major === profile.major && a.assigned_year === profile.academic_year ? 0 : a.assigned_major ? 2 : 1;
-        const bCohort = b.assigned_major === profile.major && b.assigned_year === profile.academic_year ? 0 : b.assigned_major ? 2 : 1;
+        const cohortRank = (room) => {
+          const strictMatch = room.assigned_academic_level === profile.academic_level && room.assigned_academic_major_id === profile.academic_major_id && room.assigned_year === profile.academic_year;
+          const legacyMatch = !room.assigned_academic_level && !room.assigned_academic_major_id && room.assigned_major === profile.major && room.assigned_year === profile.academic_year;
+          if (strictMatch || legacyMatch) return 0;
+          return room.assigned_academic_level || room.assigned_academic_major_id || room.assigned_major ? 2 : 1;
+        };
+        const aCohort = cohortRank(a);
+        const bCohort = cohortRank(b);
         if (aCohort !== bCohort) return aCohort - bCohort;
         // Waterfall rule: fill a compatible partially occupied room before opening a new room.
         if (a.occupied_count !== b.occupied_count) return b.occupied_count - a.occupied_count;
@@ -463,7 +715,12 @@ async function autoAssignApplication(req, res, next) {
     const roomPatch = {
       occupied_count: nextOccupiedCount,
       status: nextOccupiedCount >= selectedRoom.capacity ? 'full' : 'available',
-      ...(selectedRoom.assigned_major ? {} : { assigned_major: profile.major, assigned_year: profile.academic_year }),
+      ...(selectedRoom.assigned_major || selectedRoom.assigned_academic_major_id ? {} : {
+        assigned_academic_level: profile.academic_level,
+        assigned_academic_major_id: profile.academic_major_id,
+        assigned_major: profile.major,
+        assigned_year: profile.academic_year,
+      }),
     };
     const { error: roomUpdateError } = await supabase.from('rooms').update(roomPatch).eq('id', selectedRoom.id);
     if (roomUpdateError) throw roomUpdateError;
@@ -471,7 +728,7 @@ async function autoAssignApplication(req, res, next) {
     const { error: applicationUpdateError } = await supabase.from('room_applications').update({ status: 'assigned' }).eq('id', application.id);
     if (applicationUpdateError) throw applicationUpdateError;
 
-    res.json(publicPayload({ assignment, room: { ...selectedRoom, ...roomPatch }, student, strategy: 'gender → major/year cohort → fill existing room → building/floor/room order' }, 'Student auto-assigned using waterfall room allocation.'));
+    res.json(publicPayload({ assignment, room: { ...selectedRoom, ...roomPatch }, student, strategy: 'gender → academic level → configured major → year level → fill existing room → building/floor/room order' }, 'Student auto-assigned using waterfall room allocation.'));
   } catch (error) {
     next(error);
   }
@@ -483,11 +740,11 @@ async function getAssignmentBoard(req, res, next) {
     const [{ data: rooms, error: roomsError }, { data: applications, error: applicationsError }] = await Promise.all([
       supabase
         .from('rooms')
-        .select('id, building_id, room_number, floor_number, capacity, occupied_count, gender, assigned_major, assigned_year, status, buildings(code, name), room_assignments(id, application_id, student_id, bed_number, academic_year, is_active, assigned_at, users(id, full_name_latin, full_name_khmer, email, gender, academic_profiles(major, academic_year)), room_applications(id, status, academic_year_applied))')
+        .select('id, building_id, room_number, floor_number, capacity, occupied_count, gender, assigned_academic_level, assigned_academic_major_id, assigned_major, assigned_year, is_locked, status, buildings(code, name), room_assignments(id, application_id, student_id, bed_number, academic_year, is_active, assigned_at, users(id, full_name_latin, full_name_khmer, email, gender, academic_profiles(academic_level, academic_major_id, major, academic_year)), room_applications(id, status, academic_year_applied))')
         .order('room_number'),
       supabase
         .from('room_applications')
-        .select('id, user_id, academic_year_applied, status, users!room_applications_user_id_fkey(id, full_name_latin, full_name_khmer, email, gender, academic_profiles(major, academic_year))')
+        .select('id, user_id, academic_year_applied, status, users!room_applications_user_id_fkey(id, full_name_latin, full_name_khmer, email, gender, academic_profiles(academic_level, academic_major_id, major, academic_year))')
         .eq('status', 'approved')
         .order('applied_at'),
     ]);
@@ -515,7 +772,7 @@ async function manuallyMoveRoomAssignment(req, res, next) {
     const supabase = getSupabase();
     const { data: application, error: applicationError } = await supabase
       .from('room_applications')
-      .select('id, user_id, academic_year_applied, status, users!room_applications_user_id_fkey(id, full_name_latin, full_name_khmer, email, gender, academic_profiles(major, academic_year))')
+      .select('id, user_id, academic_year_applied, status, users!room_applications_user_id_fkey(id, full_name_latin, full_name_khmer, email, gender, academic_profiles(academic_level, academic_major_id, major, academic_year))')
       .eq('id', applicationId)
       .single();
     if (applicationError || !application) throw fail('Room application not found.', 404);
@@ -528,7 +785,7 @@ async function manuallyMoveRoomAssignment(req, res, next) {
     const [{ data: targetRoom, error: targetRoomError }, { data: sourceAssignment, error: sourceAssignmentError }] = await Promise.all([
       supabase
         .from('rooms')
-        .select('id, room_number, capacity, occupied_count, gender, assigned_major, assigned_year, status, buildings(code, name)')
+        .select('id, room_number, capacity, occupied_count, gender, assigned_academic_level, assigned_academic_major_id, assigned_major, assigned_year, is_locked, status, buildings(code, name)')
         .eq('id', targetRoomId)
         .single(),
       supabase
@@ -542,6 +799,7 @@ async function manuallyMoveRoomAssignment(req, res, next) {
     if (sourceAssignmentError) throw sourceAssignmentError;
     if (sourceAssignment?.room_id === targetRoom.id) throw fail('This student is already assigned to the selected room.', 409);
     if (targetRoom.status === 'maintenance') throw fail('Students cannot be placed in a room under maintenance.', 409);
+    if (targetRoom.is_locked) throw fail('Room is locked and cannot receive additional assignments.', 400);
     if (targetRoom.gender !== student.gender) throw fail('The selected room is not compatible with the student gender.', 409);
 
     const { data: targetAssignments, error: targetAssignmentsError } = await supabase
@@ -560,7 +818,12 @@ async function manuallyMoveRoomAssignment(req, res, next) {
     const targetPatch = {
       occupied_count: nextTargetCount,
       status: nextTargetCount >= targetRoom.capacity ? 'full' : 'available',
-      ...(targetRoom.assigned_major ? {} : { assigned_major: profile.major, assigned_year: profile.academic_year }),
+      ...(targetRoom.assigned_major || targetRoom.assigned_academic_major_id ? {} : {
+        assigned_academic_level: profile.academic_level,
+        assigned_academic_major_id: profile.academic_major_id,
+        assigned_major: profile.major,
+        assigned_year: profile.academic_year,
+      }),
     };
     const { data: updatedTargetRoom, error: targetUpdateError } = await supabase
       .from('rooms')
@@ -627,7 +890,7 @@ async function listUtilityBills(req, res, next) {
     const supabase = getSupabase();
     let query = supabase
       .from('utility_bills')
-      .select('id, room_id, billing_month, prev_electric_reading, curr_electric_reading, electric_rate_khr, prev_water_reading, curr_water_reading, water_rate_khr, trash_fee_khr, total_electric_cost_khr, total_water_cost_khr, total_amount_khr, active_students_count, split_amount_per_student_khr, created_at, rooms(room_number, buildings(code, name))')
+      .select('id, room_id, billing_month, prev_electric_reading, curr_electric_reading, electric_rate_khr, electricity_used_kwh, free_electricity_kwh, subsidized_electricity_kwh, chargeable_electricity_kwh, prev_water_reading, curr_water_reading, water_rate_khr, water_used_m3, free_water_m3, subsidized_water_m3, chargeable_water_m3, trash_fee_khr, total_electric_cost_khr, total_water_cost_khr, total_amount_khr, active_students_count, split_amount_per_student_khr, subsidy_applied, created_at, rooms(room_number, buildings(code, name))')
       .order('billing_month', { ascending: false });
     if (req.query.roomId) query = query.eq('room_id', req.query.roomId);
     if (req.query.month) query = query.eq('billing_month', req.query.month);
@@ -650,7 +913,6 @@ async function createUtilityBill(req, res, next) {
 
     const electricityUsed = asNumber(curr_electric_reading, 'Current electricity reading') - asNumber(prev_electric_reading, 'Previous electricity reading');
     const waterUsed = asNumber(curr_water_reading, 'Current water reading') - asNumber(prev_water_reading, 'Previous water reading');
-    if (electricityUsed < 0 || waterUsed < 0) throw fail('Current meter readings cannot be lower than previous readings.');
 
     const activeAssignments = await getActiveAssignments(room_id);
     if (activeAssignments.length === 0) throw fail('A utility bill cannot be generated until the room has active residents.', 409);
@@ -658,8 +920,17 @@ async function createUtilityBill(req, res, next) {
     const electricRate = asNumber(electric_rate_khr ?? configuredRates.electricity_khr_per_kwh, 'Electricity rate');
     const waterRate = asNumber(water_rate_khr ?? configuredRates.water_khr_per_m3, 'Water rate');
     const trashFee = asNumber(trash_fee_khr ?? configuredRates.trash_khr_per_room, 'Trash fee');
-    const totalAmount = electricityUsed * electricRate + waterUsed * waterRate + trashFee;
-    const perStudentAmount = Number((totalAmount / activeAssignments.length).toFixed(2));
+    const calculations = calculateUtilitySubsidy({
+      electricity_used_kwh: electricityUsed,
+      water_used_m3: waterUsed,
+      electricity_rate_khr: electricRate,
+      water_rate_khr: waterRate,
+      trash_fee_khr: trashFee,
+      free_electricity_kwh: configuredRates.free_electricity_kwh,
+      free_water_m3: configuredRates.free_water_m3,
+      active_students_count: activeAssignments.length,
+    });
+    const perStudentAmount = calculations.split_amount_per_student_khr;
 
     const billPayload = {
       room_id,
@@ -670,9 +941,9 @@ async function createUtilityBill(req, res, next) {
       prev_water_reading: asNumber(prev_water_reading, 'Previous water reading'),
       curr_water_reading: asNumber(curr_water_reading, 'Current water reading'),
       water_rate_khr: waterRate,
-      trash_fee_khr: trashFee,
-      active_students_count: activeAssignments.length,
+      ...calculations,
       split_amount_per_student_khr: perStudentAmount,
+      subsidy_applied: true,
       created_by: req.user.sub,
     };
 
@@ -705,7 +976,7 @@ async function createUtilityBill(req, res, next) {
     const { data: createdStudentBills, error: studentBillError } = await supabase.from('student_bills').insert(studentBills).select();
     if (studentBillError) throw studentBillError;
 
-    res.status(201).json(publicPayload({ utility_bill: utilityBill, calculations: { electricity_used: electricityUsed, water_used: waterUsed, total_amount_khr: totalAmount, split_amount_per_student_khr: perStudentAmount, active_students_count: activeAssignments.length }, student_bills: createdStudentBills }, 'Utility bill split and KHQR payment references generated.'));
+    res.status(201).json(publicPayload({ utility_bill: utilityBill, calculations, student_bills: createdStudentBills }, 'Utility bill split and KHQR payment references generated.'));
   } catch (error) {
     next(error);
   }
@@ -734,7 +1005,7 @@ async function listStudentBills(req, res, next) {
     const supabase = getSupabase();
     let query = supabase
       .from('student_bills')
-      .select('id, utility_bill_id, student_id, room_id, billing_month, amount_khr, amount_usd, khqr_string, khqr_md5, bill_status, payment_method, transaction_ref, paid_at, created_at, rooms(room_number, buildings(code, name))')
+      .select('id, utility_bill_id, student_id, room_id, billing_month, amount_khr, amount_usd, khqr_string, khqr_md5, bill_status, payment_method, transaction_ref, paid_at, created_at, rooms(room_number, buildings(code, name)), utility_bills(id, prev_electric_reading, curr_electric_reading, electric_rate_khr, electricity_used_kwh, free_electricity_kwh, subsidized_electricity_kwh, chargeable_electricity_kwh, prev_water_reading, curr_water_reading, water_rate_khr, water_used_m3, free_water_m3, subsidized_water_m3, chargeable_water_m3, trash_fee_khr, total_electric_cost_khr, total_water_cost_khr, total_amount_khr, active_students_count, split_amount_per_student_khr, subsidy_applied)')
       .order('created_at', { ascending: false });
     const userId = req.user.role === 'student' ? req.user.sub : req.query.studentId || null;
     if (userId) query = query.eq('student_id', userId);
@@ -754,7 +1025,7 @@ async function recordBillPayment(req, res, next) {
     const supabase = getSupabase();
     const { data: targetBill, error: targetBillError } = await supabase
       .from('student_bills')
-      .select('id, student_id')
+      .select('id, student_id, room_id, bill_status')
       .eq('id', req.params.studentBillId)
       .maybeSingle();
     if (targetBillError) throw targetBillError;
@@ -770,6 +1041,13 @@ async function recordBillPayment(req, res, next) {
     if (req.user.role === 'student') updateQuery = updateQuery.eq('student_id', req.user.sub);
     const { data, error } = await updateQuery.select().single();
     if (error) throw error;
+    if (targetBill.bill_status !== 'paid') {
+      const [student, room] = await Promise.all([
+        getNotificationUser(supabase, targetBill.student_id),
+        getNotificationRoom(supabase, targetBill.room_id),
+      ]);
+      await paymentNotification({ bill: data, student, room: notificationRoomLabel(room) });
+    }
     res.json(publicPayload(data, 'Payment recorded.'));
   } catch (error) {
     next(error);
@@ -816,6 +1094,10 @@ async function scanAttendance(req, res, next) {
       .select()
       .single();
     if (error) throw error;
+    if (['absent', 'leave'].includes(data.status)) {
+      const student = await getNotificationUser(supabase, student_id);
+      await attendanceNotification({ attendance: data, room: notificationRoomLabel(room), student });
+    }
     res.json(publicPayload({ attendance: data, room }, 'Attendance recorded from the room Magic QR code.'));
   } catch (error) {
     next(error);
@@ -901,6 +1183,11 @@ async function createMaintenance(req, res, next) {
       .select()
       .single();
     if (error) throw error;
+    const [student, notificationRoom] = await Promise.all([
+      getNotificationUser(supabase, data.reported_by_student_id),
+      getNotificationRoom(supabase, data.room_id),
+    ]);
+    await maintenanceNotification({ ticket: data, room: notificationRoomLabel(notificationRoom), student });
     res.status(201).json(publicPayload(data, 'Maintenance ticket created.'));
   } catch (error) {
     next(error);
@@ -946,22 +1233,45 @@ async function listUsers(req, res, next) {
 
 async function createUser(req, res, next) {
   try {
-    const { full_name_khmer, full_name_latin, email, phone, gender, role = 'student', password } = req.body;
+    const { full_name_khmer, full_name_latin, email, phone, gender, role = 'student', password, academic_level, academic_major_id, academic_year } = req.body;
     const normalizedEmail = String(email || '').trim().toLowerCase();
     if (!String(full_name_khmer || '').trim() || !String(full_name_latin || '').trim() || !normalizedEmail || !String(phone || '').trim() || !VALID_GENDERS.includes(gender) || !VALID_ROLES.includes(role) || typeof password !== 'string' || password.length < 8) {
       throw fail('Khmer name, Latin name, email, phone, gender, role, and a temporary password of at least 8 characters are required.');
     }
     const supabase = getSupabase();
+    const normalizedPhone = normalizePhoneNumber(phone);
+    const { data: existingPhoneUsers, error: phoneCheckError } = await supabase
+      .from('users')
+      .select('id')
+      .in('phone', phoneLookupCandidates(normalizedPhone));
+    if (phoneCheckError) throw phoneCheckError;
+    if (existingPhoneUsers && existingPhoneUsers.length > 0) {
+      throw fail('លេខទូរស័ព្ទនេះត្រូវបានចុះឈ្មោះរួចហើយ សូមធ្វើការ Login ឬប្រើលេខទូរស័ព្ទផ្សេង (This phone number is already in use).', 409);
+    }
+
+    const hasAcademicSelection = academic_level !== undefined || academic_major_id !== undefined || academic_year !== undefined;
+    if (role === 'student' && !hasAcademicSelection) throw fail('Student accounts require an academic level, major, and year level.');
+    const resolvedSelection = hasAcademicSelection ? await resolveConfiguredMajor(supabase, { academic_level, academic_major_id, academic_year }) : null;
     const { data, error } = await supabase.from('users').insert({
       full_name_khmer: String(full_name_khmer).trim(),
       full_name_latin: String(full_name_latin).trim(),
       email: normalizedEmail,
-      phone: String(phone).trim(),
+      phone: normalizedPhone,
       gender,
       role,
       password_hash: await bcrypt.hash(password, 12),
     }).select(USER_FIELDS).single();
     if (error) throw error;
+    if (resolvedSelection) {
+      const { error: profileError } = await supabase.from('academic_profiles').upsert({
+        user_id: data.id,
+        academic_level: resolvedSelection.academic_level,
+        academic_major_id: resolvedSelection.academic_major_id,
+        major: resolvedSelection.major.name_khmer,
+        academic_year: resolvedSelection.academic_year,
+      }, { onConflict: 'user_id' });
+      if (profileError) throw profileError;
+    }
     res.status(201).json(publicPayload(data, 'User account created.'));
   } catch (error) {
     next(error);
@@ -970,7 +1280,7 @@ async function createUser(req, res, next) {
 
 async function updateUser(req, res, next) {
   try {
-    const { full_name_khmer, full_name_latin, email, phone, gender, role, password } = req.body;
+    const { full_name_khmer, full_name_latin, email, phone, gender, role, password, academic_level, academic_major_id, academic_year } = req.body;
     const supabase = getSupabase();
     const { data: targetUser, error: targetError } = await supabase.from('users').select('id, role').eq('id', req.params.userId).maybeSingle();
     if (targetError) throw targetError;
@@ -983,7 +1293,19 @@ async function updateUser(req, res, next) {
     if (full_name_khmer !== undefined) patch.full_name_khmer = String(full_name_khmer).trim();
     if (full_name_latin !== undefined) patch.full_name_latin = String(full_name_latin).trim();
     if (email !== undefined) patch.email = String(email).trim().toLowerCase();
-    if (phone !== undefined) patch.phone = String(phone).trim();
+    if (phone !== undefined) {
+      const normalizedPhone = normalizePhoneNumber(phone);
+      const { data: existingPhoneUsers, error: phoneCheckError } = await supabase
+        .from('users')
+        .select('id')
+        .neq('id', targetUser.id)
+        .in('phone', phoneLookupCandidates(normalizedPhone));
+      if (phoneCheckError) throw phoneCheckError;
+      if (existingPhoneUsers && existingPhoneUsers.length > 0) {
+        throw fail('លេខទូរស័ព្ទនេះត្រូវបានចុះឈ្មោះរួចហើយ សូមធ្វើការ Login ឬប្រើលេខទូរស័ព្ទផ្សេង (This phone number is already in use).', 409);
+      }
+      patch.phone = normalizedPhone;
+    }
     if (gender !== undefined) patch.gender = gender;
     if (role !== undefined) patch.role = role;
     if (password !== undefined) {
@@ -992,7 +1314,31 @@ async function updateUser(req, res, next) {
     }
     const { data, error } = await supabase.from('users').update(patch).eq('id', targetUser.id).select(USER_FIELDS).single();
     if (error) throw error;
+    const hasAcademicSelection = academic_level !== undefined || academic_major_id !== undefined || academic_year !== undefined;
+    if (hasAcademicSelection) await upsertAcademicSelection(supabase, targetUser.id, { academic_level, academic_major_id, academic_year });
     res.json(publicPayload(data, 'User account updated.'));
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function updateMyProfile(req, res, next) {
+  try {
+    const { email } = req.body;
+    const supabase = getSupabase();
+    const patch = { updated_at: new Date().toISOString() };
+    if (email !== undefined) {
+      const normalizedEmail = String(email || '').trim().toLowerCase();
+      if (normalizedEmail) {
+        const { data: existing, error: checkError } = await supabase.from('users').select('id').eq('email', normalizedEmail).neq('id', req.user.sub).maybeSingle();
+        if (checkError) throw checkError;
+        if (existing) throw fail('This email address is already in use by another account.', 409);
+      }
+      patch.email = normalizedEmail || null;
+    }
+    const { data, error } = await supabase.from('users').update(patch).eq('id', req.user.sub).select(USER_FIELDS).single();
+    if (error) throw error;
+    res.json(publicPayload(data, 'Profile updated successfully.'));
   } catch (error) {
     next(error);
   }
@@ -1042,7 +1388,407 @@ async function updateUserRole(req, res, next) {
   }
 }
 
-async function getPublicAnnouncements(_req, res) {
+async function resetUserPassword(req, res, next) {
+  try {
+    const password = req.body?.password;
+    if (typeof password !== 'string' || password.length < 8) throw fail('The new password must be at least 8 characters.');
+    const supabase = getSupabase();
+    const { data: targetUser, error: targetError } = await supabase.from('users').select('id').eq('id', req.params.userId).maybeSingle();
+    if (targetError) throw targetError;
+    if (!targetUser) throw fail('User not found.', 404);
+    const { data, error } = await supabase
+      .from('users')
+      .update({ password_hash: await bcrypt.hash(password, 12), updated_at: new Date().toISOString() })
+      .eq('id', targetUser.id)
+      .select(USER_FIELDS)
+      .single();
+    if (error) throw error;
+    res.json(publicPayload(data, 'Password reset successfully. Share the temporary password only through a secure channel.'));
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function listPasswordResetRequests(req, res, next) {
+  try {
+    const status = req.query.status || 'pending';
+    if (!['pending', 'resolved', 'rejected', 'all'].includes(status)) throw fail('Invalid password-reset request status.');
+    const supabase = getSupabase();
+    let query = supabase.from('password_reset_requests').select(RESET_REQUEST_FIELDS).order('created_at', { ascending: false }).limit(100);
+    if (status !== 'all') query = query.eq('status', status);
+    const { data, error } = await query;
+    if (error) throw error;
+    res.json(publicPayload(data || []));
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function resolvePasswordResetRequest(req, res, next) {
+  try {
+    const action = req.body?.action;
+    const password = req.body?.password;
+    if (!['resolve', 'reject'].includes(action)) throw fail('Choose resolve or reject for this request.');
+    if (action === 'resolve' && (typeof password !== 'string' || password.length < 8)) throw fail('A new password of at least 8 characters is required to resolve this request.');
+    const supabase = getSupabase();
+    const { data: request, error: requestError } = await supabase
+      .from('password_reset_requests')
+      .select(RESET_REQUEST_FIELDS)
+      .eq('id', req.params.requestId)
+      .maybeSingle();
+    if (requestError) throw requestError;
+    if (!request) throw fail('Password reset request not found.', 404);
+    if (request.status !== 'pending') throw fail('This password reset request has already been processed.', 409);
+    if (action === 'resolve') {
+      const { error: passwordError } = await supabase
+        .from('users')
+        .update({ password_hash: await bcrypt.hash(password, 12), updated_at: new Date().toISOString() })
+        .eq('id', request.user_id);
+      if (passwordError) throw passwordError;
+    }
+    const { data, error } = await supabase
+      .from('password_reset_requests')
+      .update({ status: action === 'resolve' ? 'resolved' : 'rejected', resolved_at: new Date().toISOString(), resolved_by: req.user.sub })
+      .eq('id', request.id)
+      .select(RESET_REQUEST_FIELDS)
+      .single();
+    if (error) throw error;
+    res.json(publicPayload(data, action === 'resolve' ? 'Password reset request resolved.' : 'Password reset request rejected.'));
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function listAdminMajors(req, res, next) {
+  try {
+    const supabase = getSupabase();
+    let query = supabase
+      .from('academic_majors')
+      .select(ACADEMIC_MAJOR_FIELDS)
+      .order('academic_level')
+      .order('name_khmer');
+    const search = String(req.query.search || '').trim();
+    const safeSearch = search.replace(/[,%()]/g, ' ').slice(0, 100).trim();
+    const level = String(req.query.academic_level || '').trim().slice(0, 160);
+    const status = String(req.query.status || '').trim().toLowerCase();
+    if (safeSearch) query = query.or(`academic_level.ilike.%${safeSearch}%,name_khmer.ilike.%${safeSearch}%,name_english.ilike.%${safeSearch}%`);
+    if (level) query = query.eq('academic_level', level);
+    if (status === 'active') query = query.eq('is_active', true);
+    if (status === 'inactive') query = query.eq('is_active', false);
+    const { data, error } = await query;
+    if (error) throw error;
+    res.json(publicPayload(data || []));
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function createMajor(req, res, next) {
+  try {
+    const supabase = getSupabase();
+    const payload = normalizeMajorInput(req.body || {});
+    const { data, error } = await supabase
+      .from('academic_majors')
+      .insert({ ...payload, updated_at: new Date().toISOString() })
+      .select(ACADEMIC_MAJOR_FIELDS)
+      .single();
+    if (error) throw error;
+    await recordMajorAudit(supabase, { majorId: data.id, adminUserId: req.user.sub, action: 'create', afterData: data });
+    res.status(201).json(publicPayload(data, 'Academic major created.'));
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function updateMajor(req, res, next) {
+  try {
+    const payload = normalizeMajorInput(req.body || {}, { partial: true });
+    if (Object.keys(payload).length === 0) throw fail('Provide at least one major field to update.');
+    const supabase = getSupabase();
+    const { data: before, error: beforeError } = await supabase.from('academic_majors').select(ACADEMIC_MAJOR_FIELDS).eq('id', req.params.majorId).maybeSingle();
+    if (beforeError) throw beforeError;
+    if (!before) throw fail('Academic major not found.', 404);
+    const { data, error } = await supabase
+      .from('academic_majors')
+      .update({ ...payload, updated_at: new Date().toISOString() })
+      .eq('id', req.params.majorId)
+      .select(ACADEMIC_MAJOR_FIELDS)
+      .single();
+    if (error) throw error;
+    const action = before.is_active !== data.is_active ? (data.is_active ? 'activate' : 'deactivate') : 'update';
+    await recordMajorAudit(supabase, { majorId: data.id, adminUserId: req.user.sub, action, beforeData: before, afterData: data });
+    res.json(publicPayload(data, 'Academic major updated.'));
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function deleteOrToggleMajor(req, res, next) {
+  try {
+    const supabase = getSupabase();
+    const { data: major, error: majorError } = await supabase
+      .from('academic_majors')
+      .select(ACADEMIC_MAJOR_FIELDS)
+      .eq('id', req.params.majorId)
+      .maybeSingle();
+    if (majorError) throw majorError;
+    if (!major) throw fail('Academic major not found.', 404);
+
+    const mode = String(req.query.mode || req.body?.mode || 'deactivate').trim().toLowerCase();
+    if (mode === 'delete') {
+      const { count, error: usageError } = await supabase
+        .from('academic_profiles')
+        .select('*', { count: 'exact', head: true })
+        .eq('academic_major_id', major.id);
+      if (usageError) throw usageError;
+      if ((count || 0) > 0) throw fail('This major is referenced by student academic profiles and can only be deactivated.', 409);
+      const { error } = await supabase.from('academic_majors').delete().eq('id', major.id);
+      if (error) throw error;
+      await recordMajorAudit(supabase, { adminUserId: req.user.sub, action: 'delete', beforeData: major });
+      return res.json(publicPayload({ id: major.id, deleted: true }, 'Academic major deleted.'));
+    }
+
+    const { data, error } = await supabase
+      .from('academic_majors')
+      .update({ is_active: !major.is_active, updated_at: new Date().toISOString() })
+      .eq('id', major.id)
+      .select(ACADEMIC_MAJOR_FIELDS)
+      .single();
+    if (error) throw error;
+    await recordMajorAudit(supabase, { majorId: data.id, adminUserId: req.user.sub, action: data.is_active ? 'activate' : 'deactivate', beforeData: major, afterData: data });
+    res.json(publicPayload(data, `Academic major ${data.is_active ? 'activated' : 'deactivated'}.`));
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function bulkImportMajors(req, res, next) {
+  try {
+    const rows = parseMajorImportFile(req.file);
+    const mode = String(req.body?.mode || 'upsert').trim().toLowerCase();
+    if (!['create', 'upsert'].includes(mode)) throw fail('Import mode must be create or upsert.');
+    const seen = new Set();
+    for (const row of rows) {
+      const key = `${row.academic_level.toLowerCase()}|${row.name_english.toLowerCase()}`;
+      if (seen.has(key)) throw fail(`The import file contains a duplicate major: ${row.name_english}.`);
+      seen.add(key);
+    }
+
+    const supabase = getSupabase();
+    const { data: existingMajors, error: existingError } = await supabase.from('academic_majors').select(ACADEMIC_MAJOR_FIELDS);
+    if (existingError) throw existingError;
+    const existingByKey = new Map((existingMajors || []).map((major) => [`${major.academic_level.toLowerCase()}|${major.name_english.toLowerCase()}`, major]));
+    const imported = [];
+    let created = 0;
+    let updated = 0;
+    for (const row of rows) {
+      const key = `${row.academic_level.toLowerCase()}|${row.name_english.toLowerCase()}`;
+      const before = existingByKey.get(key);
+      if (before && mode === 'create') throw fail(`Major already exists: ${row.name_english} (${row.academic_level}).`);
+      if (before) {
+        const { data, error } = await supabase.from('academic_majors').update({ ...row, updated_at: new Date().toISOString() }).eq('id', before.id).select(ACADEMIC_MAJOR_FIELDS).single();
+        if (error) throw error;
+        await recordMajorAudit(supabase, { majorId: data.id, adminUserId: req.user.sub, action: 'bulk_import', source: 'bulk_import', beforeData: before, afterData: data });
+        imported.push(data);
+        updated += 1;
+      } else {
+        const { data, error } = await supabase.from('academic_majors').insert({ ...row, updated_at: new Date().toISOString() }).select(ACADEMIC_MAJOR_FIELDS).single();
+        if (error) throw error;
+        await recordMajorAudit(supabase, { majorId: data.id, adminUserId: req.user.sub, action: 'bulk_import', source: 'bulk_import', afterData: data });
+        imported.push(data);
+        created += 1;
+      }
+    }
+    res.status(201).json(publicPayload({ created, updated, total: imported.length, majors: imported }, 'Academic major import completed.'));
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function listMajorAuditLogs(req, res, next) {
+  try {
+    const supabase = getSupabase();
+    let query = supabase
+      .from('academic_major_audit_logs')
+      .select(ACADEMIC_MAJOR_AUDIT_FIELDS)
+      .order('created_at', { ascending: false })
+      .limit(200);
+    if (req.query.majorId) query = query.eq('major_id', req.query.majorId);
+    if (req.query.action) query = query.eq('action', String(req.query.action).trim());
+    const { data: logs, error } = await query;
+    if (error) throw error;
+    const adminIds = [...new Set((logs || []).map((log) => log.admin_user_id).filter(Boolean))];
+    let admins = [];
+    if (adminIds.length) {
+      const response = await supabase.from('users').select('id, full_name_khmer, full_name_latin, email').in('id', adminIds);
+      if (response.error) throw response.error;
+      admins = response.data || [];
+    }
+    const adminMap = new Map(admins.map((admin) => [admin.id, admin]));
+    const enriched = (logs || []).map((log) => ({ ...log, admin: adminMap.get(log.admin_user_id) || null }));
+    res.json(publicPayload(enriched));
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function getPublicMajors(req, res, next) {
+  try {
+    const supabase = getSupabase();
+    const { data, error } = await supabase
+      .from('academic_majors')
+      .select(ACADEMIC_MAJOR_FIELDS)
+      .eq('is_active', true)
+      .order('academic_level')
+      .order('name_khmer');
+    if (error) throw error;
+    const grouped = (data || []).reduce((groups, major) => {
+      const level = major.academic_level;
+      if (!groups[level]) groups[level] = [];
+      groups[level].push(major);
+      return groups;
+    }, {});
+    res.json(publicPayload({ majors: data || [], grouped_by_level: grouped }));
+  } catch (error) {
+    next(error);
+  }
+}
+
+function singleRelation(value) {
+  return Array.isArray(value) ? value[0] || null : value || null;
+}
+
+function normalizeAcademicAnalyticsFilters(query = {}) {
+  const academicLevel = String(query.academic_level || '').trim().slice(0, 160);
+  const majorId = String(query.major_id || '').trim();
+  const academicYear = query.academic_year === undefined || query.academic_year === '' ? null : normalizeAcademicYear(query.academic_year, 'Year level');
+  if (majorId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(majorId)) throw fail('Major filter must be a valid identifier.');
+  return { academic_level: academicLevel || null, major_id: majorId || null, academic_year: academicYear };
+}
+
+function displayAcademicProfile(profile) {
+  const configuredMajor = singleRelation(profile.academic_majors);
+  const user = singleRelation(profile.users);
+  return {
+    user_id: profile.user_id,
+    full_name_khmer: user?.full_name_khmer || '',
+    full_name_latin: user?.full_name_latin || '',
+    email: user?.email || '',
+    gender: user?.gender || '',
+    academic_level: configuredMajor?.academic_level || profile.academic_level || 'Unspecified',
+    major_id: configuredMajor?.id || profile.academic_major_id || null,
+    major_name_khmer: configuredMajor?.name_khmer || profile.major || 'Unspecified',
+    major_name_english: configuredMajor?.name_english || profile.major || 'Unspecified',
+    academic_year: Number(profile.academic_year || 0) || null,
+    is_configured_major: Boolean(configuredMajor),
+  };
+}
+
+function summarizeAcademicStudents(students) {
+  const groups = new Map();
+  for (const student of students) {
+    const key = student.major_id || `${student.academic_level}|${student.major_name_english}`;
+    if (!groups.has(key)) groups.set(key, { academic_level: student.academic_level, major_id: student.major_id, major_name_khmer: student.major_name_khmer, major_name_english: student.major_name_english, total_students: 0, by_year: { 1: 0, 2: 0, 3: 0, 4: 0 } });
+    const group = groups.get(key);
+    group.total_students += 1;
+    if (student.academic_year && group.by_year[student.academic_year] !== undefined) group.by_year[student.academic_year] += 1;
+  }
+  return [...groups.values()].sort((left, right) => left.academic_level.localeCompare(right.academic_level) || left.major_name_english.localeCompare(right.major_name_english));
+}
+
+async function loadAcademicAnalytics(supabase, filters) {
+  const [profilesResponse, majorsResponse] = await Promise.all([
+    supabase.from('academic_profiles').select('user_id, academic_level, academic_major_id, academic_year, major, users!inner(id, role, full_name_khmer, full_name_latin, email, gender), academic_majors(id, academic_level, name_khmer, name_english, available_year_levels, is_active)').eq('users.role', 'student').order('academic_year').limit(2000),
+    supabase.from('academic_majors').select(ACADEMIC_MAJOR_FIELDS).eq('is_active', true).order('academic_level').order('name_khmer').limit(100),
+  ]);
+  if (profilesResponse.error || majorsResponse.error) throw profilesResponse.error || majorsResponse.error;
+  const students = (profilesResponse.data || []).map(displayAcademicProfile).filter((student) => {
+    if (filters.academic_level && student.academic_level !== filters.academic_level) return false;
+    if (filters.major_id && student.major_id !== filters.major_id) return false;
+    if (filters.academic_year && student.academic_year !== filters.academic_year) return false;
+    return true;
+  });
+  return { filters, students, summaries: summarizeAcademicStudents(students), majors: majorsResponse.data || [] };
+}
+
+async function getAcademicAnalytics(req, res, next) {
+  try {
+    const report = await loadAcademicAnalytics(getSupabase(), normalizeAcademicAnalyticsFilters(req.query));
+    res.json(publicPayload(report));
+  } catch (error) {
+    next(error);
+  }
+}
+
+function academicExportWorkbook(report) {
+  const workbook = XLSX.utils.book_new();
+  const students = report.students.map((student) => ({ 'Academic level': student.academic_level, 'Major (Khmer)': student.major_name_khmer, 'Major (English)': student.major_name_english, 'Year level': student.academic_year || '', 'Student name (Khmer)': student.full_name_khmer, 'Student name (Latin)': student.full_name_latin, Email: student.email, Gender: student.gender, 'Configured catalog major': student.is_configured_major ? 'Yes' : 'No' }));
+  const summaries = report.summaries.map((summary) => ({ 'Academic level': summary.academic_level, 'Major (Khmer)': summary.major_name_khmer, 'Major (English)': summary.major_name_english, 'Total students': summary.total_students, 'Year 1': summary.by_year[1], 'Year 2': summary.by_year[2], 'Year 3': summary.by_year[3], 'Year 4': summary.by_year[4] }));
+  const studentsSheet = XLSX.utils.json_to_sheet(students.length ? students : [{ Notice: 'No students match the selected academic filters.' }]);
+  const summarySheet = XLSX.utils.json_to_sheet(summaries.length ? summaries : [{ Notice: 'No enrollment summaries match the selected academic filters.' }]);
+  studentsSheet['!cols'] = [24, 28, 28, 12, 28, 28, 32, 12, 22].map((wch) => ({ wch }));
+  summarySheet['!cols'] = [24, 28, 28, 16, 12, 10, 10, 10, 10].map((wch) => ({ wch }));
+  XLSX.utils.book_append_sheet(workbook, studentsSheet, 'Students');
+  XLSX.utils.book_append_sheet(workbook, summarySheet, 'Enrollment Summary');
+  return XLSX.write(workbook, { bookType: 'xlsx', type: 'buffer' });
+}
+
+function sendAcademicPdf(res, report) {
+  const document = new PDFDocument({ size: 'A4', margin: 42 });
+  const chunks = [];
+  document.on('data', (chunk) => chunks.push(chunk));
+  document.on('end', () => {
+    const buffer = Buffer.concat(chunks);
+    res.status(200);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'attachment; filename="ksit-academic-major-enrollment.pdf"');
+    res.setHeader('Content-Length', buffer.length);
+    res.end(buffer);
+  });
+  document.fontSize(18).fillColor('#0B5C2C').text('KSIT Dormitory Management System');
+  document.moveDown(0.25).fontSize(13).fillColor('#18231D').text('Academic Major Enrollment Distribution');
+  document.moveDown(0.4).fontSize(9).fillColor('#526058').text(`Generated: ${new Date().toISOString().slice(0, 10)}  |  Records: ${report.students.length}`);
+  document.moveDown(1).fontSize(11).fillColor('#18231D').text('Enrollment summary by academic major');
+  document.moveDown(0.4);
+  if (!report.summaries.length) document.fontSize(10).fillColor('#526058').text('No students match the selected academic filters.');
+  for (const summary of report.summaries) {
+    const years = [1, 2, 3, 4].map((year) => `Y${year}: ${summary.by_year[year]}`).join('  |  ');
+    document.fontSize(10).fillColor('#18231D').text(`${summary.academic_level} — ${summary.major_name_english}`);
+    document.fontSize(9).fillColor('#526058').text(`Total: ${summary.total_students}  |  ${years}`);
+    document.moveDown(0.45);
+  }
+  document.moveDown(0.8).fontSize(11).fillColor('#18231D').text('Student list');
+  document.moveDown(0.35);
+  if (!report.students.length) document.fontSize(10).fillColor('#526058').text('No student records are available for the selected filters.');
+  for (const student of report.students.slice(0, 200)) {
+    if (document.y > 730) document.addPage();
+    document.fontSize(9).fillColor('#18231D').text(`${student.full_name_latin || 'Unnamed student'} — ${student.major_name_english} — Year ${student.academic_year || '—'}`);
+    document.fontSize(8).fillColor('#68736C').text(`${student.academic_level}  |  ${student.email || 'No email recorded'}`);
+    document.moveDown(0.25);
+  }
+  document.end();
+}
+
+async function exportAcademicAnalytics(req, res, next) {
+  try {
+    const format = String(req.query.format || '').trim().toLowerCase();
+    if (!['xlsx', 'pdf'].includes(format)) throw fail('Export format must be xlsx or pdf.');
+    const report = await loadAcademicAnalytics(getSupabase(), normalizeAcademicAnalyticsFilters(req.query));
+    if (format === 'xlsx') {
+      const buffer = academicExportWorkbook(report);
+      res.status(200);
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', 'attachment; filename="ksit-academic-major-enrollment.xlsx"');
+      res.setHeader('Content-Length', buffer.length);
+      return res.end(buffer);
+    }
+    return sendAcademicPdf(res, report);
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function getPublicAnnouncements(req, res, next) {
   try {
     const supabase = getSupabase();
     const [settingsResponse, newsResponse] = await Promise.all([
@@ -1105,11 +1851,13 @@ async function updateAnnouncementSettings(req, res, next) {
       if (!system_settings || !Array.isArray(system_settings.academic_levels) || !system_settings.utility_rates || !system_settings.housing_fee) throw fail('Academic levels, utility rates, and housing fee settings are required.');
       rows.push({ setting_key: 'system_settings', setting_value: {
         academic_levels: system_settings.academic_levels.map((item) => String(item).trim()).filter(Boolean).slice(0, 16),
-        utility_rates: {
-          electricity_khr_per_kwh: Math.max(0, Number(system_settings.utility_rates.electricity_khr_per_kwh || 0)),
-          water_khr_per_m3: Math.max(0, Number(system_settings.utility_rates.water_khr_per_m3 || 0)),
-          trash_khr_per_room: Math.max(0, Number(system_settings.utility_rates.trash_khr_per_room || 0)),
-        },
+      utility_rates: {
+        electricity_khr_per_kwh: Math.max(0, Number(system_settings.utility_rates.electricity_khr_per_kwh || 0)),
+        water_khr_per_m3: Math.max(0, Number(system_settings.utility_rates.water_khr_per_m3 || 0)),
+        trash_khr_per_room: Math.max(0, Number(system_settings.utility_rates.trash_khr_per_room || 0)),
+        free_electricity_kwh: Math.max(0, Number(system_settings.utility_rates.free_electricity_kwh ?? 50)),
+        free_water_m3: Math.max(0, Number(system_settings.utility_rates.free_water_m3 ?? 5)),
+      },
         housing_fee: { annual_khr: Math.max(0, Number(system_settings.housing_fee.annual_khr || 0)) },
         telegram: { username: String(system_settings.telegram?.username || '@KSITDorm_bot').trim() || '@KSITDorm_bot', webhook_configured: Boolean(process.env.TELEGRAM_BOT_TOKEN) },
       }, updated_at: new Date().toISOString() });
@@ -1135,7 +1883,6 @@ async function createNewsPost(req, res, next) {
       image_url: String(image_url || '').trim() || null,
       external_url: String(external_url || '').trim() || null,
       is_visible: Boolean(is_visible),
-      visibility: Boolean(is_visible) ? 'public' : 'private',
       published_at: published_at || new Date().toISOString(),
       created_by: req.user.sub,
     }).select().single();
@@ -1159,7 +1906,6 @@ async function updateNewsPost(req, res, next) {
     if (external_url !== undefined) patch.external_url = String(external_url || '').trim() || null;
     if (is_visible !== undefined) {
       patch.is_visible = Boolean(is_visible);
-      patch.visibility = patch.is_visible ? 'public' : 'private';
     }
     if (published_at !== undefined) patch.published_at = published_at;
     const supabase = getSupabase();
@@ -1245,6 +1991,7 @@ async function dashboardAnalytics(req, res, next) {
 }
 
 module.exports = {
+  calculateUtilitySubsidy,
   listBuildings,
   createBuilding,
   updateBuilding,
@@ -1275,8 +2022,21 @@ module.exports = {
   listUsers,
   createUser,
   updateUser,
+  updateMyProfile,
   deleteUser,
   updateUserRole,
+  resetUserPassword,
+  listPasswordResetRequests,
+  resolvePasswordResetRequest,
+  listAdminMajors,
+  createMajor,
+  updateMajor,
+  deleteOrToggleMajor,
+  bulkImportMajors,
+  listMajorAuditLogs,
+  getPublicMajors,
+  getAcademicAnalytics,
+  exportAcademicAnalytics,
   getPublicAnnouncements,
   getAnnouncementManagement,
   updateAnnouncementSettings,

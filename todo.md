@@ -126,3 +126,126 @@
 - [x] Apply the canonical, lifecycle, and Drive-metadata migrations in the isolated staging database; seed separate Student and Manager verification identities.
 - [x] Run an isolated Student-to-Manager staging lifecycle through the real Express routes, confirming draft, three reference uploads, four-page PDF generation, signed upload, Manager approval, final `approved` status, and Student denial from the Manager decision route.
 - [ ] Complete the corresponding browser-based Preview verification after a dedicated backend preview is connected to the frontend Preview via `NEXT_PUBLIC_API_URL`.
+- [ ] Audit and remove only the explicitly approved demo accounts, their dependent mock records, and the login-page quick-fill controls.
+- [x] Provision the authorized official Super Admin profile with a bcrypt-hashed initial password and verify the production database record.
+- [x] Add an authenticated self-service password-change route and user-facing Profile control for every role.
+- [x] Add public password-reset requests plus a protected Admin password-reset and request-resolution workflow.
+- [x] Add migration, authorization, and login regression coverage; validate the integrated backend suite and clean frontend production build.
+- [ ] Publish the integrated production-transition release to the GitHub main branch.
+- [ ] Reassign the six approved real-student attendance actor records and one real-student application reviewer field to the official Super Admin, then delete only mock-owned applications and demo-linked records.
+- [x] Provision the official Super Admin `yenneangchea@gmail.com` with the confirmed profile fields and an initial bcrypt-hashed password; verify the production database record.
+- [ ] Configure `https://ksit-dorm.vercel.app` as the sole primary production domain if the connected Vercel workspace grants domain-management access.
+- [x] Finalize production transition of the KSIT Dormitory Management System, secure authentication, provision official Super Admin (`yenneangchea@gmail.com`), remove mock data, and ensure stable Vercel deployment.
+- [x] Implement and verify password management suite (self-service password change, public reset requests, and Admin password control suite).
+- [x] Align frontend API fallback and backend CORS restrictions with Vercel production domains.
+- [x] Run comprehensive regression tests (48/48 passing) and verify production frontend and backend builds.
+- [x] Investigate and resolve the live Super Admin login rejection shown at `/login`, then verify the production redirect to the Admin dashboard.
+- [x] Consolidate the Express API into the connected Ksit-dorm Vercel project under `/api/*` and configure it for the production Supabase database.
+- [x] Verify same-domain Super Admin login and the redirect to `/dashboard/admin` after the production deployment.
+- [x] Resolve the nullable dashboard search-parameter TypeScript regression blocking the current production build.
+- [x] Update room capacity to 8 beds per room for M_NEW and F_NEW buildings.
+- [x] Preserve legacy dorms (A, B, C, D) at 4 beds per room.
+- [x] Verify system totals (6 buildings, 68 rooms, 464 beds).
+- [x] Update Admin and Manager dashboards and drag-and-drop room matrix to display 8 bed slots for M_NEW and F_NEW.
+- [x] Commit, push to GitHub, and deploy to Vercel.
+- [x] Add `is_locked` boolean column to rooms table and support custom capacity overrides.
+- [x] Implement backend validation in room assignment and auto-allocation to reject requests to locked rooms (`400 Bad Request`).
+- [x] Update Admin and Manager room matrix UIs to include room lock toggles (🔒) and custom capacity editing.
+- [x] Seed exact 68-room layout (A: A101-A104; B: B101-B104; C: C101-C106; D: D101-D106; M_NEW: M101-M104, M201-M210, M301-M310; F_NEW: F101-F104, F201-F210, F301-F310) totaling 464 beds.
+- [x] Commit, push to GitHub, and deploy to Vercel.
+- [x] Test waterfall auto-allocation algorithm to ensure it correctly skips locked rooms (`is_locked = true`) and respects custom capacities.
+- [x] Verify student assignment flows and role-based access for the updated room matrix in both Admin and Manager portals.
+- [x] Generate a stakeholder presentation summarizing the updated 68-room dormitory layout and the Room Lock feature.
+- [x] Run full system diagnostic test on Vercel deployment (health, DB connectivity, auth flows).
+- [x] Export updated 68-room occupancy matrix and student assignment report as CSV (`ksit_dormitory_occupancy_assignments_report.csv`).
+- [x] Inspect the current Supabase academic fields, API routes, registration forms, and waterfall allocation grouping before adding dynamic majors management.
+- [x] Apply a non-destructive academic majors migration and seed the approved KSIT programs and majors idempotently.
+- [x] Add protected Admin majors CRUD APIs and a public active-majors endpoint grouped by academic level.
+- [x] Build the Admin System Settings academic programs and majors management UI with create, edit, status, and deletion controls.
+- [x] Bind Student application, Admin user creation, and Login registration level/year/major fields to the public majors API with cascading filters.
+- [x] Update waterfall auto-allocation ordering to include academic level, configured major, and year level after gender.
+- [x] Add regression tests, run production checks, commit, push, deploy, and verify the Academic Majors Management release.
+
+- [x] Add Academic Majors table search by Khmer/English name and level filter.
+- [x] Add Academic Majors active/inactive status filter and clear-results behavior.
+- [x] Add Admin CSV/XLS/XLSX bulk import with row validation, duplicate protection, and progress/error feedback.
+- [x] Add protected academic-major audit-history API and Admin history view with administrator, action, before/after, and timestamp details.
+- [x] Mirror bulk-import and audit support into the Vercel-served frontend server copy.
+- [x] Run regression tests and production build, then commit, push, deploy, and verify the extension.
+- [x] Add the Academic & Majors sidebar destination for Admin, Manager, and Teacher with strict role-appropriate controls.
+- [x] Verify and reconcile the 12 official KSIT majors and their supported year levels idempotently in Supabase.
+- [x] Add protected academic student filtering, enrollment statistics, and role-aware dataset APIs for Admin, Manager, and Teacher.
+- [x] Add Excel and printable PDF academic distribution exports for authorized Admin, Manager, and Teacher users.
+- [x] Build the Academic & Majors dashboard tab with filters, statistics, exports, and Admin-only catalog CRUD controls.
+- [x] Add regression tests, production build checks, deployment verification, and GitHub handoff for the multi-role academic analytics release.
+- [x] Remove the duplicate Academic Programs & Majors management section from Admin System Settings while preserving the dedicated Academic & Majors workspace.
+- [x] Add configurable free electricity and water quotas to Admin System Settings with safe defaults.
+- [x] Apply quota-aware electricity and water subsidies before room-level utility costs are split among active residents.
+- [x] Persist transparent utility usage, subsidy, chargeable-usage, and room-split details for invoices and KHQR amounts.
+- [x] Display the complete subsidy-aware utility breakdown in Manager and Student billing workspaces.
+- [x] Add regression coverage, validate the production build, commit, push, deploy, and verify the Smart Utility Subsidies release.
+- [x] Review current RLS posture and prepare safe policy recommendations for site_settings and news_posts without disrupting existing access paths.
+- [x] Generate a stakeholder presentation summarizing the Smart Utility Subsidies and Free Quota release.
+- [x] Create and validate a reusable KSIT Dormitory secure feature-release skill.
+- [x] Add a least-privilege RLS migration for site_settings and news_posts to the repository without applying it to production.
+- [x] Run automated quota-aware split-billing regression tests and verify the RLS migration contract.
+- [x] Add session-aware login auto-redirect and role-aware homepage Dashboard navigation.
+- [x] Add idempotent, expiry-bound phone verification code storage for Telegram OTP login.
+- [x] Add secure phone OTP send and verification APIs with linked Telegram delivery and role-based JWT issuance.
+- [x] Add the six-digit phone OTP login experience for browser and Telegram Mini App contexts.
+- [x] Add auth and OTP regression coverage, run production build validation, commit, push, deploy, and verify the release.
+- [ ] Run one controlled live Telegram OTP delivery request for the registered Super Admin phone without exposing the OTP value.
+- [x] Diagnose and repair the missing production Telegram authentication and OTP-delivery configuration.
+- [x] Link the authorized test account to Telegram and verify one real OTP delivery without exposing the code.
+- [x] Add a protected authenticated flow that links a logged-in KSIT account to verified Telegram Mini App identity data.
+- [x] Add a visible Mini App-only Telegram-link control in the portal shell with clear success and failure feedback.
+- [x] Diagnose and repair the reported missing Telegram OTP delivery for the now-linked Manager account.
+- [x] Improve mobile six-digit OTP entry so users can paste or type the full code without manually tapping every box.
+- [x] Verify the live single-field OTP UI, the linked Manager profile state, and the current SMS fallback availability.
+- [x] Make phone-number OTP the primary login experience while retaining email and Telegram as secondary options.
+- [x] Repair safe application draft persistence and additive application metadata columns for all four student-form sections.
+- [x] Remove duplicate Section 4 guardian and emergency-contact controls while preserving the official agreement data.
+- [x] Repair Khmer PDF rendering, official-form field mapping, and meaningful student-specific PDF filenames.
+- [x] Run a controlled synthetic Student-to-Manager application lifecycle test, apply the authorized additive migration, then commit, deploy, and verify production behavior.
+- [x] Verify the user-applied production draft schema, align the repository migration with its five-step constraint and Google Drive folder field, then release and validate production.
+
+- [x] Enable and harden Row-Level Security (RLS) on all Supabase tables for both production (KSIT-dorm-DB) and staging projects, ensuring backend service-role operations remain fully functional.
+
+- [x] Document automated security alerting for Supabase RLS and token/session management best practices.
+- [x] Generate the security audit and architecture presentation deck summarizing RLS hardening, Vercel routing, and token security.
+
+- [x] Perform comprehensive Supabase security scan for RLS enforcement and policy grants.
+- [x] Configure Supabase database webhook to alert Telegram admins upon security drift.
+
+- [ ] Implement unique normalized phone enforcement across user registration and updates (returning HTTP 409 if phone exists).
+- [ ] Implement streamlined student phone OTP registration flow (optional email, required Khmer/Latin names, gender, phone OTP).
+- [ ] Implement Telegram bot /start webhook handler with inline registration and login Mini App action buttons.
+- [ ] Add loading animations and clear error state UI for the 3-step OTP registration flow.
+- [ ] Implement a profile editing page in the Student Dashboard where users can update optional email and view registered phone number.
+
+- [x] Diagnose and repair the Telegram `/start` command so it responds reliably and opens the production Mini App or login flow.
+- [x] Add regression coverage for Telegram `/start` handling and verify webhook behavior in production.
+- [x] Commit and push the Telegram `/start` repair after validation.
+
+- [x] Add a secure, configurable Telegram Supergroup topic dispatcher with per-topic thread IDs and no hardcoded credentials.
+- [x] Connect application, password/security, payment, maintenance, attendance/leave, and release events to the approved topic notifications.
+- [x] Add mocked notification-service coverage, run regressions and the production build, then commit, push, and verify the Vercel release.
+- [x] Configure the Telegram Supergroup topic environment variables in the Vercel Production environment and run one approved live topic-delivery test.
+- [x] Send authorized diagnostic messages to every configured Telegram Supergroup topic and record the delivery status.
+- [x] Execute a clearly labeled synthetic student application through document upload, official PDF generation, Application-topic notification, and Manager approval, then report and clean up the test data where supported.
+- [ ] Add and apply the missing application-lifecycle Google Drive storage URL columns required by the deployed production API.
+- [x] Repair the Vercel PDF font asset path so official Khmer application PDFs can be generated in production.
+- [x] Diagnose and repair missing Application-topic alerts for real student submission and Manager approval events, then verify production delivery.
+- [x] Add an environment-overridable Application-topic routing fallback for the approved KSITDormitory Supergroup when Vercel variables are absent at runtime.
+- [x] Attach the generated official application PDF to the Application-topic Telegram notification and verify production document delivery.
+- [x] Review and harden Windows and Unix public-schema backup and restore scripts with checksum and confirmation safeguards.
+- [x] Add portable offline bundle export scripts and ignored backup output directories.
+- [x] Write the offline recovery, local restoration, storage archival, and disaster-recovery operating guide.
+- [x] Audit committed secrets, client-side environment exposure, private-repository compatibility, and Supabase RLS authorization boundaries.
+- [x] Run Bash script validation and offline-bundle checksum verification, 92 backend regressions, the production frontend build, and Vercel health verification before the backup and security handoff.
+- [x] Investigate the Next.js `<Html>` prerender error; no source import exists, and the production build passes when run with `NODE_ENV=production`.
+- [ ] Run the PowerShell backup, restore, and offline-bundle scripts on a Windows or PowerShell-equipped workstation before their first operational use; this Linux environment has no PowerShell runtime.
+- [ ] Confirm the intended GitHub repository visibility; the ready Vercel deployment reports the linked repository as public, so make it private only after confirming collaborator and Vercel integration access.
+- [ ] Obtain explicit approval and a maintenance window before applying the reviewed production RLS/grant/function-hardening migration.
+
+- [x] Repair the Homepage CMS `news_posts.visibility` schema-cache mismatch with an idempotent compatibility migration and legacy-safe API writes.

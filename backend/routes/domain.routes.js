@@ -6,8 +6,10 @@ const applicationLifecycle = require('../controllers/application-lifecycle.contr
 
 const router = express.Router();
 const applicationUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 12 * 1024 * 1024, files: 1 } });
+const majorImportUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
 
 router.get('/public/announcements', domain.getPublicAnnouncements);
+router.get('/public/majors', domain.getPublicMajors);
 
 router.use(authenticate);
 
@@ -18,6 +20,17 @@ router.post('/users', requireRole('admin'), domain.createUser);
 router.patch('/users/:userId', requireRole('admin'), domain.updateUser);
 router.delete('/users/:userId', requireRole('admin'), domain.deleteUser);
 router.patch('/users/:userId/role', requireRole('admin'), domain.updateUserRole);
+router.post('/admin/users/:userId/reset-password', requireRole('admin'), domain.resetUserPassword);
+router.get('/admin/password-reset-requests', requireRole('admin'), domain.listPasswordResetRequests);
+router.post('/admin/password-reset-requests/:requestId/resolve', requireRole('admin'), domain.resolvePasswordResetRequest);
+router.get('/admin/majors', requireRole('admin'), domain.listAdminMajors);
+router.post('/admin/majors', requireRole('admin'), domain.createMajor);
+router.put('/admin/majors/:majorId', requireRole('admin'), domain.updateMajor);
+router.delete('/admin/majors/:majorId', requireRole('admin'), domain.deleteOrToggleMajor);
+router.post('/admin/majors/import', requireRole('admin'), majorImportUpload.single('file'), domain.bulkImportMajors);
+router.get('/admin/majors/audit', requireRole('admin'), domain.listMajorAuditLogs);
+router.get('/academic-analytics', requireRole('admin', 'manager', 'teacher'), domain.getAcademicAnalytics);
+router.get('/academic-analytics/export', requireRole('admin', 'manager', 'teacher'), domain.exportAcademicAnalytics);
 
 router.get('/announcements', requireRole('admin'), domain.getAnnouncementManagement);
 router.put('/announcements/settings', requireRole('admin'), domain.updateAnnouncementSettings);
@@ -60,6 +73,7 @@ router.route('/utility-bills')
   .get(requireRole('admin', 'manager'), domain.listUtilityBills)
   .post(requireRole('admin', 'manager'), domain.createUtilityBill);
 router.get('/residence', requireRole('student'), domain.getMyResidence);
+router.patch('/auth/me/profile', requireRole('student', 'admin', 'manager', 'teacher'), domain.updateMyProfile);
 router.get('/student-bills', requireRole('admin', 'manager', 'student'), domain.listStudentBills);
 router.patch('/student-bills/:studentBillId/payment', requireRole('admin', 'manager', 'student'), domain.recordBillPayment);
 

@@ -14,7 +14,8 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$BackupFile,
     [string]$DatabaseUrl = $env:TARGET_DB_URL,
-    [switch]$CloudRestore
+    [switch]$CloudRestore,
+    [switch]$SkipChecksum
 )
 
 $ErrorActionPreference = 'Stop'
@@ -32,7 +33,10 @@ if (-not $psql) {
 }
 
 $checksumFile = "$BackupFile.sha256"
-if (Test-Path $checksumFile) {
+if (-not $SkipChecksum -and -not (Test-Path $checksumFile)) {
+    throw "Checksum file was not found: $checksumFile. Restore cancelled. Use -SkipChecksum only after an independent integrity review."
+}
+if (-not $SkipChecksum) {
     $expectedHash = ((Get-Content $checksumFile -Raw).Trim() -split '\s+')[0]
     $actualHash = (Get-FileHash -Algorithm SHA256 -Path $BackupFile).Hash.ToLower()
     if ($expectedHash.ToLower() -ne $actualHash) {
@@ -48,10 +52,10 @@ if ($CloudRestore) {
     if ($confirmation -ne 'RESTORE_LOCAL') { Write-Host 'Restore cancelled.'; return }
 }
 
-& $psql.Source $DatabaseUrl -v ON_ERROR_STOP=1 -c 'DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;'
+& $psql.Source --dbname=$DatabaseUrl -v ON_ERROR_STOP=1 -c 'DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;'
 if ($LASTEXITCODE -ne 0) { throw 'Unable to prepare the target public schema for restore.' }
 
-& $psql.Source $DatabaseUrl -v ON_ERROR_STOP=1 -f $BackupFile
+& $psql.Source --dbname=$DatabaseUrl -v ON_ERROR_STOP=1 -f $BackupFile
 if ($LASTEXITCODE -ne 0) { throw 'Restore failed.' }
 
 Write-Host "Restore completed from: $BackupFile"

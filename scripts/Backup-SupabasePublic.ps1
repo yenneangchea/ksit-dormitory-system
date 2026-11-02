@@ -31,7 +31,7 @@ $timestamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $backupFile = Join-Path $BackupDirectory "ksit-public-$timestamp.sql"
 $checksumFile = "$backupFile.sha256"
 
-& $pgDump.Source --dbname=$DatabaseUrl --schema=public --format=plain --no-owner --no-privileges --file=$backupFile
+& $pgDump.Source --dbname=$DatabaseUrl --schema=public --format=plain --no-owner --no-privileges --quote-all-identifiers --encoding=UTF8 --file=$backupFile
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path $backupFile) -or (Get-Item $backupFile).Length -eq 0) {
     throw 'pg_dump failed or did not create a usable backup file.'
 }
@@ -40,3 +40,4 @@ $hash = Get-FileHash -Algorithm SHA256 -Path $backupFile
 "$($hash.Hash.ToLower())  $(Split-Path -Leaf $backupFile)" | Set-Content -Encoding ascii -Path $checksumFile
 Write-Host "Backup created: $backupFile"
 Write-Host "Checksum file: $checksumFile"
+Write-Host 'Coverage: all public-schema DDL, custom ENUMs, triggers, sequences, and table data. Auth users and Storage objects require separate exports.'

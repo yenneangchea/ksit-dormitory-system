@@ -8,6 +8,7 @@ set -Eeuo pipefail
 backup_file="${1:-}"
 target_url="${TARGET_DB_URL:-}"
 allow_cloud="${2:-}"
+skip_checksum="${3:-}"
 
 if [[ -z "$backup_file" || ! -f "$backup_file" ]]; then
   echo "Error: provide an existing .sql backup file as the first argument." >&2
@@ -22,7 +23,11 @@ if ! command -v psql >/dev/null 2>&1; then
   exit 69
 fi
 
-if [[ -f "$backup_file.sha256" ]]; then
+if [[ "$skip_checksum" != "--skip-checksum" && ! -f "$backup_file.sha256" ]]; then
+  echo "Error: checksum file was not found: $backup_file.sha256. Restore cancelled; use --skip-checksum only after an independent integrity review." >&2
+  exit 65
+fi
+if [[ "$skip_checksum" != "--skip-checksum" ]]; then
   (cd "$(dirname "$backup_file")" && sha256sum --check "$(basename "$backup_file").sha256")
 fi
 

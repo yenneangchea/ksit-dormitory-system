@@ -13,8 +13,10 @@ import {
   Wrench,
 } from 'lucide-react';
 import { PortalShell } from '@/components/portal-shell';
+import { AcademicAnalyticsPanel } from '@/components/academic-analytics-panel';
 import { ManagerApplicationReview } from '@/components/manager-application-review';
 import { DashboardAnalytics } from '@/components/dashboard-analytics';
+import { UtilitySubsidyBreakdown } from '@/components/utility-subsidy-breakdown';
 import { DashboardRoleGuardLoading, useRoleGuard } from '@/components/role-guard';
 import {
   applicationsAPI,
@@ -30,7 +32,7 @@ import {
 } from '@/lib/api';
 import type { Building, MaintenanceRequest, RoomApplication, UtilityBill } from '@/types';
 
-type ManagerTab = 'dashboard' | 'buildings' | 'applications' | 'rosters' | 'billing' | 'maintenance' | 'attendance';
+type ManagerTab = 'dashboard' | 'buildings' | 'applications' | 'academics' | 'rosters' | 'billing' | 'maintenance' | 'attendance';
 
 const emptySummary: DashboardSummary = {
   buildings: 0,
@@ -110,9 +112,10 @@ function ManagerDashboardContent() {
   }, [isAuthorized]);
 
   const activeTab = useMemo<ManagerTab>(() => {
-    const requested = searchParams.get('tab');
+    const requested = searchParams?.get('tab');
     if (requested === 'applications') return 'applications';
     if (requested === 'rooms') return 'buildings';
+    if (requested === 'academics') return 'academics';
     if (requested === 'utilities') return 'billing';
     if (requested === 'maintenance') return 'maintenance';
     return 'dashboard';
@@ -246,7 +249,7 @@ function ManagerDashboardContent() {
       <section className="min-h-[calc(100vh-156px)]">
         <div className="mb-9 flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
           <div>
-            <h1 className="text-[28px] font-extrabold tracking-[-0.045em] text-[#18231d] sm:text-[32px]">{activeTab === 'dashboard' ? 'Operations Overview' : activeTab === 'applications' ? 'Applications Review' : activeTab === 'buildings' ? 'Room Matrix & Auto-Assign' : activeTab === 'billing' ? 'Electricity & Water' : 'Work Orders'}</h1>
+            <h1 className="text-[28px] font-extrabold tracking-[-0.045em] text-[#18231d] sm:text-[32px]">{activeTab === 'dashboard' ? 'Operations Overview' : activeTab === 'applications' ? 'Applications Review' : activeTab === 'buildings' ? 'Room Matrix & Auto-Assign' : activeTab === 'academics' ? 'Academic & Majors' : activeTab === 'billing' ? 'Electricity & Water' : 'Work Orders'}</h1>
             <p className="mt-1.5 max-w-2xl text-sm leading-6 text-[#68736c] sm:text-[15px]">{activeTab === 'dashboard' ? 'A live overview of residence operations, attendance, billing, and student services.' : 'This protected workspace displays only the section selected in the sidebar.'}</p>
           </div>
           {activeTab === 'dashboard' && <div className="self-start rounded-xl border border-[#dce3dc] bg-white p-2 shadow-sm"><div className="flex flex-wrap items-center gap-2"><input type="month" value={reportMonth} onChange={(event) => setReportMonth(event.target.value)} aria-label="Report month" className="min-h-11 rounded-lg border border-[#dce3dc] px-2 text-xs outline-none" /><button onClick={() => void exportReport('attendance')} disabled={Boolean(exportingReport) || !reportMonth} className="flex min-h-11 items-center gap-1 rounded-lg border border-[#dce3dc] px-3 text-xs font-semibold text-[#27342c] disabled:opacity-50"><Download className="size-3.5" />{exportingReport === 'attendance' ? 'Exporting…' : 'Attendance to Drive'}</button><button onClick={() => void exportReport('billing')} disabled={Boolean(exportingReport) || !reportMonth} className="flex min-h-11 items-center gap-1 rounded-lg bg-[#0b5c2c] px-3 text-xs font-semibold text-white disabled:opacity-50"><Download className="size-3.5" />{exportingReport === 'billing' ? 'Exporting…' : 'Billing to Drive'}</button></div>{(driveLinks.attendance || driveLinks.billing) && <div className="mt-2 flex flex-wrap gap-3 text-[11px] font-semibold text-[#1a6a37]">{driveLinks.attendance && <a href={driveLinks.attendance} target="_blank" rel="noreferrer" className="underline">Open attendance archive</a>}{driveLinks.billing && <a href={driveLinks.billing} target="_blank" rel="noreferrer" className="underline">Open billing archive</a>}</div>}</div>}
@@ -268,6 +271,7 @@ function ManagerDashboardContent() {
         <div className={activeTab === 'dashboard' ? 'hidden' : 'mt-8'}>
           {activeTab === 'buildings' && <><BuildingsPanel buildings={buildings} totalRooms={totalRooms} onAdd={() => setShowBuildingForm(true)} /><RoomAssignmentBoard board={assignmentBoard} selectedApplicationId={selectedApplicationId} isWorking={isWorking} onSelect={setSelectedApplicationId} onMove={manuallyPlaceStudent} /></>}
           {activeTab === 'applications' && <ManagerApplicationReview />}
+          {activeTab === 'academics' && <AcademicAnalyticsPanel role="manager" />}
           {activeTab === 'rosters' && <RostersPanel applications={applications} onDownload={downloadRosterCsv} />}
           {activeTab === 'billing' && <BillingPanel bills={utilityBills} onCreate={() => setShowBillForm(true)} />}
           {activeTab === 'maintenance' && <MaintenancePanel tickets={maintenance} isWorking={isWorking} onUpdate={updateMaintenanceStatus} />}
@@ -276,7 +280,7 @@ function ManagerDashboardContent() {
       </section>
 
       {showBuildingForm && <Dialog title="Add building" onClose={() => setShowBuildingForm(false)}><form action={createBuilding} className="space-y-4"><div className="grid gap-4 sm:grid-cols-2"><Field label="Building code" name="code" placeholder="A" required /><Field label="Building name" name="name" placeholder="Male Residence A" required /><SelectField label="Gender restriction" name="gender_restriction" options={[['male', 'Male'], ['female', 'Female'], ['mixed', 'Mixed']]} /><Field label="Total floors" name="total_floors" type="number" defaultValue="1" min="1" required /></div><label className="block text-sm font-medium text-[#39473f]">Description<textarea name="description" className="mt-1.5 min-h-20 w-full rounded-xl border border-[#dce3dc] bg-white p-3 text-sm outline-none focus:border-[#5f9b6f]" placeholder="Optional building notes" /></label><DialogActions busy={isWorking} submitLabel="Add building" /></form></Dialog>}
-      {showBillForm && <Dialog title="Create dynamic split bill" onClose={() => setShowBillForm(false)}><form action={createBill} className="space-y-4"><div className="grid gap-4 sm:grid-cols-2"><SelectField label="Room" name="room_id" options={buildings.flatMap((building) => ((building as Building & { rooms?: { id: string; room_number: string }[] }).rooms || []).map((room): [string, string] => [room.id, `${building.code} · ${room.room_number}`]))} required /><Field label="Billing month" name="billing_month" type="month" required /><Field label="Previous electricity reading" name="prev_electric_reading" type="number" defaultValue="0" required /><Field label="Current electricity reading" name="curr_electric_reading" type="number" defaultValue="0" required /><Field label="Previous water reading" name="prev_water_reading" type="number" defaultValue="0" required /><Field label="Current water reading" name="curr_water_reading" type="number" defaultValue="0" required /><Field label="Trash fee override (KHR)" name="trash_fee_khr" type="number" placeholder="Uses System Settings by default" /></div><p className="rounded-lg bg-[#f1f6f1] p-3 text-xs leading-5 text-[#516057]">Electricity, water, and trash rates use the Admin System Settings unless an optional per-bill trash override is entered. The system divides the room total evenly among active residents and generates a unique KHQR payment reference for each student.</p><DialogActions busy={isWorking} submitLabel="Generate bills" /></form></Dialog>}
+      {showBillForm && <Dialog title="Create dynamic split bill" onClose={() => setShowBillForm(false)}><form action={createBill} className="space-y-4"><div className="grid gap-4 sm:grid-cols-2"><SelectField label="Room" name="room_id" options={buildings.flatMap((building) => ((building as Building & { rooms?: { id: string; room_number: string }[] }).rooms || []).map((room): [string, string] => [room.id, `${building.code} · ${room.room_number}`]))} required /><Field label="Billing month" name="billing_month" type="month" required /><Field label="Previous electricity reading" name="prev_electric_reading" type="number" defaultValue="0" required /><Field label="Current electricity reading" name="curr_electric_reading" type="number" defaultValue="0" required /><Field label="Previous water reading" name="prev_water_reading" type="number" defaultValue="0" required /><Field label="Current water reading" name="curr_water_reading" type="number" defaultValue="0" required /><Field label="Trash fee override (KHR)" name="trash_fee_khr" type="number" placeholder="Uses System Settings by default" /></div><p className="rounded-lg bg-[#f1f6f1] p-3 text-xs leading-5 text-[#516057]">Electricity and water first use the Admin-configured free room quotas; only remaining usage is charged. The system then adds trash, divides the room total among active residents, rounds each KHQR amount up to the nearest Riel, and generates a unique payment reference for each student.</p><DialogActions busy={isWorking} submitLabel="Generate bills" /></form></Dialog>}
     </PortalShell>
   );
 }
@@ -344,7 +348,7 @@ function RostersPanel({ applications, onDownload }: { applications: RoomApplicat
 }
 
 function BillingPanel({ bills, onCreate }: { bills: UtilityBill[]; onCreate: () => void }) {
-  return <section className="ksit-card overflow-hidden"><div className="flex flex-col gap-4 p-6 sm:flex-row sm:items-start sm:justify-between"><div><h2 className="text-lg font-bold">Dynamic split-billing</h2><p className="mt-1 text-sm text-[#68736c]">Generate a room bill, divide it among active residents, and issue per-student KHQR references.</p></div><button onClick={onCreate} className="inline-flex h-11 items-center gap-1.5 rounded-lg bg-[#0b5c2c] px-3 text-sm font-semibold text-white hover:bg-[#084a23]"><ReceiptText className="size-4" />Create bill</button></div>{bills.length === 0 ? <p className="border-t border-[#edf0ed] px-6 py-6 text-sm text-[#68736c]">No utility bills have been generated.</p> : <div className="border-t border-[#edf0ed]">{bills.map((bill) => <div key={bill.id} className="grid gap-3 border-b border-[#edf0ed] px-6 py-4 sm:grid-cols-4 sm:items-center"><div><p className="font-semibold">{bill.billing_month}</p><p className="mt-1 text-xs text-[#68736c]">Room {bill.room_id.slice(0, 8)}</p></div><div><p className="text-xs text-[#68736c]">Room total</p><p className="mt-1 font-semibold">៛ {formatKhr(Number(bill.total_amount_khr || 0))}</p></div><div><p className="text-xs text-[#68736c]">Residents</p><p className="mt-1 font-semibold">{bill.active_students_count}</p></div><div><p className="text-xs text-[#68736c]">Each KHQR bill</p><p className="mt-1 font-semibold text-[#0b5c2c]">៛ {formatKhr(Number(bill.split_amount_per_student_khr || 0))}</p></div></div>)}</div>}</section>;
+  return <section className="ksit-card overflow-hidden"><div className="flex flex-col gap-4 p-6 sm:flex-row sm:items-start sm:justify-between"><div><h2 className="text-lg font-bold">Dynamic split-billing</h2><p className="mt-1 text-sm text-[#68736c]">Apply room-level electricity and water subsidies before splitting the exact KHQR amount between active residents.</p></div><button onClick={onCreate} className="inline-flex h-11 items-center gap-1.5 rounded-lg bg-[#0b5c2c] px-3 text-sm font-semibold text-white hover:bg-[#084a23]"><ReceiptText className="size-4" />Create bill</button></div>{bills.length === 0 ? <p className="border-t border-[#edf0ed] px-6 py-6 text-sm text-[#68736c]">No utility bills have been generated.</p> : <div className="border-t border-[#edf0ed]">{bills.map((bill) => <div key={bill.id} className="border-b border-[#edf0ed] px-6 py-4"><div className="grid gap-3 sm:grid-cols-4 sm:items-center"><div><p className="font-semibold">{bill.billing_month}</p><p className="mt-1 text-xs text-[#68736c]">Room {bill.room_id.slice(0, 8)}</p></div><div><p className="text-xs text-[#68736c]">Room total</p><p className="mt-1 font-semibold">៛ {formatKhr(Number(bill.total_amount_khr || 0))}</p></div><div><p className="text-xs text-[#68736c]">Residents</p><p className="mt-1 font-semibold">{bill.active_students_count}</p></div><div><p className="text-xs text-[#68736c]">Each KHQR bill</p><p className="mt-1 font-semibold text-[#0b5c2c]">៛ {formatKhr(Number(bill.split_amount_per_student_khr || 0))}</p></div></div><UtilitySubsidyBreakdown bill={bill} compact /></div>)}</div>}</section>;
 }
 
 function MaintenancePanel({ tickets, isWorking, onUpdate }: { tickets: MaintenanceRequest[]; isWorking: boolean; onUpdate: (id: string, status: MaintenanceRequest['status']) => Promise<void> }) {

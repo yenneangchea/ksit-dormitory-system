@@ -1,4 +1,5 @@
 import type {
+  AcademicMajor,
   Attendance,
   Building,
   MaintenanceRequest,
@@ -9,11 +10,13 @@ import type {
   User,
   UserRole,
   UtilityBill,
+  PublicMajorsCatalog,
 } from '@/types';
 
-// Vercel builds may not have NEXT_PUBLIC_API_URL configured. Keep the deployed API as
-// the safe default while permitting explicit environment-specific overrides.
-export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL?.trim() || 'https://ksit-dorm-api.vercel.app';
+// The production API is deployed as a Vercel Function in this same project.
+// Relative requests guarantee that authentication, cookies, CORS, and deployments
+// stay on the official KSIT domain rather than an independently deployed backend.
+export const API_BASE_URL = '';
 
 export interface ApiResponse<T = unknown> {
   success: boolean;
@@ -43,6 +46,64 @@ export interface DashboardAnalytics {
   attendance: Record<string, number>;
   attendance_days: { date: string; present?: number; absent?: number; leave?: number }[];
   billing: Record<string, number> & { total_khr: number };
+}
+
+export interface PasswordResetRequest {
+  id: string;
+  user_id: string;
+  email: string;
+  reason: string | null;
+  status: 'pending' | 'resolved' | 'rejected';
+  created_at: string;
+  resolved_at: string | null;
+  resolved_by: string | null;
+}
+export interface AcademicMajorAuditLog {
+  id: string;
+  major_id: string | null;
+  admin_user_id: string;
+  action: 'create' | 'update' | 'activate' | 'deactivate' | 'delete' | 'bulk_import';
+  source: 'admin_ui' | 'bulk_import' | 'system';
+  before_data: AcademicMajor | null;
+  after_data: AcademicMajor | null;
+  created_at: string;
+  admin?: Pick<User, 'id' | 'full_name_khmer' | 'full_name_latin' | 'email'> | null;
+}
+export interface AcademicMajorImportResult {
+  created: number;
+  updated: number;
+  total: number;
+  majors: AcademicMajor[];
+}
+
+export interface AcademicAnalyticsStudent {
+  user_id: string;
+  full_name_khmer: string;
+  full_name_latin: string;
+  email: string;
+  gender: string;
+  academic_level: string;
+  major_id: string | null;
+  major_name_khmer: string;
+  major_name_english: string;
+  academic_year: number | null;
+  is_configured_major: boolean;
+}
+
+export interface AcademicEnrollmentSummary {
+  academic_level: string;
+  major_id: string | null;
+  major_name_khmer: string;
+  major_name_english: string;
+  total_students: number;
+  by_year: Record<1 | 2 | 3 | 4, number>;
+}
+
+export interface AcademicAnalyticsReport {
+  filters: { academic_level: string | null; major_id: string | null; academic_year: number | null };
+  students: AcademicAnalyticsStudent[];
+  summaries: AcademicEnrollmentSummary[];
+  majors: AcademicMajor[];
 }
 
 export interface AssignmentBoardStudent {
@@ -84,11 +145,15 @@ async function openProtectedApplicationDocument(applicationId: string, documentT
     throw new Error(data?.error?.message || 'Unable to open the protected document.');
   }
   const blob = await response.blob();
+  const filename = response.headers.get('content-disposition')?.match(/filename="?([^";]+)"?/i)?.[1];
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.target = '_blank';
-  anchor.rel = 'noopener noreferrer';
+  if (filename) anchor.download = filename;
+  else {
+    anchor.target = '_blank';
+    anchor.rel = 'noopener noreferrer';
+  }
   anchor.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
@@ -115,9 +180,19 @@ async function fetchAPI<T>(endpoint: string, options: RequestInit = {}, authenti
       ...options,
     });
 
-    const data = (await response.json()) as ApiResponse<T>;
+    const text = await response.text();
+    let data: any = null;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      if (!response.ok) {
+        return { success: false, error: { message: `Server error (${response.status} ${response.statusText}): endpoint returned HTML instead of JSON.` } };
+      }
+      return { success: false, error: { message: 'Invalid server response format.' } };
+    }
+
     if (!response.ok) {
-      return { success: false, error: { message: data.error?.message || 'The request could not be completed.' } };
+      return { success: false, error: { message: data?.error?.message || `Request failed with status ${response.status}` } };
     }
     return data;
   } catch (error) {
@@ -151,6 +226,28 @@ async function uploadAPI<T>(endpoint: string, body: FormData, onProgress?: (perc
   });
 }
 
+async function downloadAuthenticatedFile(endpoint: string, fallbackFilename: string): Promise<ApiResponse<{ filename: string }>> {
+  try {
+    const token = getSessionToken();
+    const response = await fetch(`${API_BASE_URL}${endpoint}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    if (!response.ok) {
+      const body = await response.json().catch(() => null);
+      return { success: false, error: { message: body?.error?.message || 'The report could not be downloaded.' } };
+    }
+    const blob = await response.blob();
+    const filename = response.headers.get('content-disposition')?.match(/filename="?([^";]+)"?/i)?.[1] || fallbackFilename;
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    return { success: true, data: { filename }, message: 'Academic report downloaded.' };
+  } catch (error) {
+    return { success: false, error: { message: error instanceof Error ? error.message : 'The report could not be downloaded.' } };
+  }
+}
+
 export async function uploadFile(file: File, category: string): Promise<{ success: boolean; url?: string; error?: { message: string } }> {
   const body = new FormData();
   body.append('file', file);
@@ -172,12 +269,22 @@ export const storageAPI = {
 export const authAPI = {
   login: (credentials: { identifier: string; password: string }) =>
     fetchAPI<never>('/api/auth/login', { method: 'POST', body: JSON.stringify(credentials) }, false),
-  registerWithTelegram: (payload: { initData: string; full_name_khmer: string; full_name_latin: string; email: string; phone: string; gender: 'male' | 'female'; password: string }) =>
+  registerWithTelegram: (payload: { initData: string; full_name_khmer: string; full_name_latin: string; email: string; phone: string; gender: 'male' | 'female'; academic_level: string; academic_major_id: string; academic_year: number; password: string }) =>
     fetchAPI<never>('/api/auth/telegram/register', { method: 'POST', body: JSON.stringify(payload) }, false),
   loginWithTelegram: (initData: string) =>
     fetchAPI<never>('/api/auth/telegram', { method: 'POST', body: JSON.stringify({ initData }) }, false),
+  linkTelegram: (initData: string) =>
+    fetchAPI<never>('/api/auth/telegram/link', { method: 'POST', body: JSON.stringify({ initData }) }),
+  sendPhoneOtp: (phone: string) =>
+    fetchAPI<{ resend_after_seconds: number }>('/api/auth/phone/send-otp', { method: 'POST', body: JSON.stringify({ phone }) }, false),
+  verifyPhoneOtp: (payload: { phone: string; code: string }) =>
+    fetchAPI<never>('/api/auth/phone/verify-otp', { method: 'POST', body: JSON.stringify(payload) }, false),
+  registerWithPhone: (payload: { phone: string; code: string; full_name_khmer: string; full_name_latin: string; gender: 'male' | 'female'; email?: string; initData?: string }) =>
+    fetchAPI<never>('/api/auth/phone/register', { method: 'POST', body: JSON.stringify(payload) }, false),
   logout: () => fetchAPI<never>('/api/auth/logout', { method: 'POST' }),
   getCurrentUser: () => fetchAPI<never>('/api/auth/me'),
+  changePassword: (payload: { current_password: string; new_password: string; confirm_password: string }) => fetchAPI<never>('/api/auth/change-password', { method: 'POST', body: JSON.stringify(payload) }),
+  requestPasswordReset: (payload: { identifier: string; reason?: string }) => fetchAPI<never>('/api/auth/request-password-reset', { method: 'POST', body: JSON.stringify(payload) }, false),
 };
 
 export const dashboardAPI = {
@@ -187,10 +294,29 @@ export const dashboardAPI = {
 
 export const usersAPI = {
   list: (filters?: { role?: UserRole }) => fetchAPI<User[]>(`/api/users${queryString(filters)}`),
-  create: (payload: Pick<User, 'full_name_khmer' | 'full_name_latin' | 'email' | 'phone' | 'gender' | 'role'> & { password: string }) => fetchAPI<User>('/api/users', { method: 'POST', body: JSON.stringify(payload) }),
-  update: (userId: string, payload: Partial<Pick<User, 'full_name_khmer' | 'full_name_latin' | 'email' | 'phone' | 'gender' | 'role'>> & { password?: string }) => fetchAPI<User>(`/api/users/${userId}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+  create: (payload: Pick<User, 'full_name_khmer' | 'full_name_latin' | 'email' | 'phone' | 'gender' | 'role'> & { password: string; academic_level?: string; academic_major_id?: string; academic_year?: number }) => fetchAPI<User>('/api/users', { method: 'POST', body: JSON.stringify(payload) }),
+  update: (userId: string, payload: Partial<Pick<User, 'full_name_khmer' | 'full_name_latin' | 'email' | 'phone' | 'gender' | 'role'>> & { password?: string; academic_level?: string; academic_major_id?: string; academic_year?: number }) => fetchAPI<User>(`/api/users/${userId}`, { method: 'PATCH', body: JSON.stringify(payload) }),
   remove: (userId: string) => fetchAPI<{ id: string }>(`/api/users/${userId}`, { method: 'DELETE' }),
   updateRole: (userId: string, role: UserRole) => fetchAPI<User>(`/api/users/${userId}/role`, { method: 'PATCH', body: JSON.stringify({ role }) }),
+  resetPassword: (userId: string, password: string) => fetchAPI<User>(`/api/admin/users/${userId}/reset-password`, { method: 'POST', body: JSON.stringify({ password }) }),
+  listPasswordResetRequests: (status: 'pending' | 'resolved' | 'rejected' | 'all' = 'pending') => fetchAPI<PasswordResetRequest[]>(`/api/admin/password-reset-requests${queryString({ status })}`),
+  resolvePasswordResetRequest: (requestId: string, payload: { action: 'resolve' | 'reject'; password?: string }) => fetchAPI<PasswordResetRequest>(`/api/admin/password-reset-requests/${requestId}/resolve`, { method: 'POST', body: JSON.stringify(payload) }),
+};
+
+export const majorsAPI = {
+  public: () => fetchAPI<PublicMajorsCatalog>('/api/public/majors', {}, false),
+  listAdmin: (filters?: { search?: string; academic_level?: string; status?: 'active' | 'inactive' }) => fetchAPI<AcademicMajor[]>(`/api/admin/majors${queryString(filters)}`),
+  create: (payload: Omit<AcademicMajor, 'id' | 'created_at' | 'updated_at'>) => fetchAPI<AcademicMajor>('/api/admin/majors', { method: 'POST', body: JSON.stringify(payload) }),
+  update: (majorId: string, payload: Partial<Omit<AcademicMajor, 'id' | 'created_at' | 'updated_at'>>) => fetchAPI<AcademicMajor>(`/api/admin/majors/${majorId}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  removeOrToggle: (majorId: string, mode: 'deactivate' | 'delete' = 'deactivate') => fetchAPI<AcademicMajor | { id: string; deleted: boolean }>(`/api/admin/majors/${majorId}?mode=${mode}`, { method: 'DELETE' }),
+  importFile: (body: FormData, onProgress?: (percent: number) => void) => uploadAPI<AcademicMajorImportResult>('/api/admin/majors/import', body, onProgress),
+  audit: (filters?: { majorId?: string; action?: AcademicMajorAuditLog['action'] }) => fetchAPI<AcademicMajorAuditLog[]>(`/api/admin/majors/audit${queryString(filters)}`),
+};
+
+export const academicAnalyticsAPI = {
+  get: (filters?: { academic_level?: string; major_id?: string; academic_year?: number }) => fetchAPI<AcademicAnalyticsReport>(`/api/academic-analytics${queryString(filters)}`),
+  downloadExcel: (filters?: { academic_level?: string; major_id?: string; academic_year?: number }) => downloadAuthenticatedFile(`/api/academic-analytics/export${queryString({ ...filters, format: 'xlsx' })}`, 'ksit-academic-major-enrollment.xlsx'),
+  downloadPdf: (filters?: { academic_level?: string; major_id?: string; academic_year?: number }) => downloadAuthenticatedFile(`/api/academic-analytics/export${queryString({ ...filters, format: 'pdf' })}`, 'ksit-academic-major-enrollment.pdf'),
 };
 
 export const buildingsAPI = {
@@ -215,7 +341,7 @@ export const applicationsAPI = {
   submit: (payload: Record<string, unknown>) => fetchAPI<RoomApplication>('/api/applications', { method: 'POST', body: JSON.stringify(payload) }),
   review: (applicationId: string, payload: { status: 'under_review' | 'approved' | 'rejected'; rejection_reason?: string }) => fetchAPI<RoomApplication>(`/api/applications/${applicationId}/review`, { method: 'PATCH', body: JSON.stringify(payload) }),
   autoAssign: (applicationId: string) => fetchAPI(`/api/applications/${applicationId}/auto-assign`, { method: 'POST' }),
-  saveDraft: (payload: { academic_year_applied: string; form_data: Record<string, unknown> }) => fetchAPI<RoomApplication>('/api/applications/save-draft', { method: 'POST', body: JSON.stringify(payload) }),
+  saveDraft: (payload: { academic_year_applied: string; step_progress?: number; form_data: Record<string, unknown> }) => fetchAPI<RoomApplication>('/api/applications/save-draft', { method: 'POST', body: JSON.stringify(payload) }),
   uploadReference: (applicationId: string, documentType: 'student_photo' | 'national_id' | 'family_book', file: File, onProgress?: (percent: number) => void) => {
     const form = new FormData();
     form.set('file', file);
