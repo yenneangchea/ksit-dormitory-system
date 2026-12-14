@@ -1,49 +1,184 @@
+<div align="center">
+
 # KSIT Dormitory Management System
 
-The **KSIT Dormitory Management System** is a role-based residence operations platform for Kampong Speu Institute of Technology. It combines a reference-matched management workspace with application review, waterfall room allocation, utility splitting with per-student KHQR payment references, Magic QR attendance, and maintenance ticket handling.
+**An open-source campus residence operations platform for educational institutions in Cambodia and beyond.**
 
-## Delivered capabilities
+[![Next.js](https://img.shields.io/badge/Next.js-15-black?logo=next.js)](https://nextjs.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![React](https://img.shields.io/badge/React-19-149ECA?logo=react&logoColor=white)](https://react.dev/)
+[![Express](https://img.shields.io/badge/Express-5-000000?logo=express&logoColor=white)](https://expressjs.com/)
+[![Supabase](https://img.shields.io/badge/Supabase-PostgreSQL-3ECF8E?logo=supabase&logoColor=white)](https://supabase.com/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-| Area | Implementation |
+</div>
+
+## Overview
+
+KSIT Dormitory Management System is a full-stack campus and dormitory operations platform designed for technical institutes, universities, and educational institutions that are moving from paper registers and disconnected spreadsheets to reliable digital workflows.
+
+The system brings student applications, room allocation, attendance, utility billing, maintenance, and role-specific administration into one auditable platform. It is especially useful for institutions in developing regions where staff need practical software that can run with lightweight infrastructure, support Khmer and Latin student records, and integrate with tools residents already use, including Telegram and KHQR-enabled payments.
+
+This repository contains the complete application: a Next.js web portal, an Express REST API, Supabase/PostgreSQL schema assets, sample-data tooling, and operational documentation.
+
+## Project goals
+
+- Replace paper-based dormitory records with searchable, role-controlled digital workflows.
+- Make room allocation repeatable, transparent, and capacity-aware.
+- Give students self-service access to applications, bills, assignments, attendance, and maintenance requests.
+- Reduce administrative effort through utility split-billing, QR workflows, and centralized reporting.
+- Provide an adaptable open-source reference for institutions with limited implementation budgets.
+
+## Key features
+
+### Four-role access control
+
+Dedicated experiences are protected server-side for the following roles:
+
+| Role | Primary responsibilities |
 | --- | --- |
-| Role access | Dedicated **Admin**, **Manager**, **Teacher**, and **Student** dashboards with a shared portal shell and role selector. |
-| Residence setup | Building and room APIs, a manager inventory panel, room capacity tracking, and unique room Magic QR values. |
-| Room allocation | A waterfall assignment service that prioritizes compatible gender, matching major/year cohorts, fuller suitable rooms, then building/floor/room order. |
-| Billing | Meter-based electricity, water, and trash calculations; equal active-resident splits; per-student amount and KHQR payment reference generation. |
-| Attendance | Magic QR room validation, active-resident verification, daily attendance upsert, and a teacher recording workflow. |
-| Maintenance | Student Magic QR ticket submission, manager/admin status updates, resolution notes, and role-filtered ticket lists. |
-| Supabase | A directly executable schema is available at `supabase/schema.sql`; the backend uses a server-side Supabase client. |
-| Visual design | The manager dashboard at `/dashboard/manager` reproduces the supplied KSIT reference hierarchy, colors, white card surfaces, compact controls, KPI grid, mint tab rail, and inventory empty state. |
+| **Admin** | User and role administration, institutional oversight, reporting, application and maintenance governance. |
+| **Manager** | Buildings, rooms, applications, assignments, resident rosters, billing, CSV exports, and daily operations. |
+| **Teacher** | QR validation, attendance recording, and assigned-student visibility. |
+| **Student** | Applications, assigned residence, bills, KHQR references, attendance visibility, and maintenance requests. |
+
+JWT bearer-token authentication, bcrypt password hashing, and role-aware middleware protect operational API routes.
+
+### Residence lifecycle
+
+- Online dormitory applications with review and lifecycle status tracking.
+- Academic, family, guarantor, document, and eligibility profile support.
+- Automated waterfall room assignment that considers gender compatibility, major/year cohorts, available capacity, and deterministic building/floor/room ordering.
+- Building and room inventory, occupancy tracking, bed capacity, and residence status management.
+- Generated room QR codes and resident assignment records.
+
+### Utility and KHQR billing
+
+- Meter-based electricity, water, and service-cost calculations.
+- Equal splitting across active residents.
+- Per-student charges, payment status, and transaction references.
+- Deterministic development KHQR references, with a server-side adapter boundary for an approved Bakong/KHQR provider.
+
+> **Production note:** configure a secured institution-approved payment provider before using real transactions. Payment-provider credentials must remain backend-only and must never be placed in `NEXT_PUBLIC_*` variables.
+
+### QR attendance and maintenance
+
+- QR resolution validates a room and its active residents before a workflow is performed.
+- Teachers can record or update daily attendance through QR-assisted workflows.
+- Students can report maintenance issues linked to a room, with category and urgency fields.
+- Managers and administrators can triage tickets, update status, and record resolution notes.
+
+### Telegram Mini App integration
+
+The backend validates Telegram Mini App `initData` with server-side signature and freshness checks. Telegram users can register or sign in and receive a normal application JWT; the server—not the client—controls the assigned role.
 
 ## Architecture
 
 ```text
-ksit-dormitory-system/
-├── frontend/                 Next.js 15.5 + React 19 portal
-│   ├── src/app/              App Router routes and four role dashboards
-│   ├── src/components/       Shared KSIT portal shell
-│   ├── src/lib/api.ts        Typed authenticated API client
-│   ├── public/ksit-logo.png  Shared header asset
-│   └── .env.local.example    Browser-safe configuration template
-├── backend/                  Node.js + Express REST API
-│   ├── config/               Lazy server-side Supabase client
-│   ├── controllers/          Auth and domain workflow services
-│   ├── middleware/           Token and role authorization middleware
-│   ├── routes/               Auth and protected domain API routes
-│   └── .env.example          Server-side configuration template
-├── supabase/schema.sql       PostgreSQL/Supabase DDL, types, and triggers
-└── system_design.md          Source schema specification
+Browser / Telegram Mini App
+            |
+            v
++---------------------------+
+| Next.js App Router UI     |
+| React + TypeScript        |
++---------------------------+
+            | HTTPS / JSON
+            v
++---------------------------+
+| Express REST API          |
+| JWT + RBAC middleware     |
+| Domain workflow services  |
++---------------------------+
+            |
+            v
++---------------------------+
+| Supabase / PostgreSQL     |
+| Tables, constraints,      |
+| indexes, triggers         |
++---------------------------+
 ```
 
-## Requirements
+## Technology stack
 
-Use **Node.js 18 or newer** and npm. The project was validated using Next.js **15.5.23**, React **19.1.1**, Express **5**, and the Supabase JavaScript client.
+| Layer | Technology |
+| --- | --- |
+| Web application | Next.js 15 App Router, React 19, TypeScript 5 |
+| UI | Tailwind CSS 4, shadcn/base-ui components, Lucide icons |
+| API | Node.js, Express 5, JWT, bcrypt |
+| Database | Supabase PostgreSQL and the Supabase JavaScript client |
+| Integrations | Telegram Mini App authentication, KHQR-compatible payment reference boundary, optional Google Drive document storage |
+| Testing | Node.js built-in test runner and project validation scripts |
 
-## Local setup
+## Repository structure
 
-First apply `supabase/schema.sql` in the Supabase SQL Editor. This creates the user, profile, building, room, application, assignment, utility, bill, attendance, and maintenance tables, along with occupancy support indexes and triggers.
+```text
+ksit-dormitory-system/
+├── frontend/                  # Next.js App Router portal
+│   ├── src/app/               # Public pages, login, and four role dashboards
+│   ├── src/components/        # Shared portal and UI components
+│   ├── src/lib/               # Typed API client and shared definitions
+│   └── .env.local.example     # Browser-safe frontend configuration
+├── backend/                   # Node.js / Express REST API
+│   ├── config/                # Supabase client configuration
+│   ├── controllers/           # Authentication and domain workflows
+│   ├── middleware/            # Authentication, authorization, and errors
+│   ├── routes/                # REST route definitions
+│   ├── services/              # Billing, storage, sync, and integration services
+│   ├── lib/                   # Telegram authentication and application storage
+│   ├── scripts/               # Seed and migration utilities
+│   ├── tests/                 # Backend tests
+│   └── .env.example           # Server-only configuration template
+├── supabase/
+│   ├── schema.sql             # Directly executable PostgreSQL/Supabase schema
+│   └── migrations/            # Incremental, idempotent database migrations
+├── scripts/                   # Supabase backup and restore scripts
+├── docs/                      # Deployment and integration documentation
+├── system_design.md           # Detailed schema and platform design
+└── WATERFALL_ALGORITHM.md      # Room assignment algorithm reference
+```
 
-Create the backend configuration from the template. The service role key remains only in the backend and must never be added to a browser environment file.
+## Database overview
+
+The Supabase/PostgreSQL model is centered on these domains:
+
+- `users` and `academic_profiles`
+- `buildings` and `rooms`
+- `room_applications` and `room_assignments`
+- `utility_bills` and `student_bills`
+- `attendances`
+- `maintenance_requests`
+- operational announcements, documents, and supporting workflow records
+
+Constraints, indexes, status types, occupancy support, and update triggers are defined in `supabase/schema.sql`. Incremental migrations are available under `supabase/migrations/` and should be applied in order for an existing installation.
+
+## Getting started
+
+### Prerequisites
+
+- Node.js 18 or newer (Node.js LTS recommended)
+- npm
+- A Supabase project or a compatible local Supabase PostgreSQL environment
+- Git
+- Optional for integrations: a Telegram Bot, a Google Drive service account, and an approved KHQR provider endpoint
+
+### 1. Clone the repository
+
+```bash
+git clone https://github.com/yenneangchea/ksit-dormitory-system.git
+cd ksit-dormitory-system
+```
+
+### 2. Prepare Supabase
+
+For a new Supabase project, open the Supabase SQL Editor and execute:
+
+```text
+supabase/schema.sql
+```
+
+For an existing deployment, apply the ordered files in `supabase/migrations/` instead of re-running a schema that is already in use. Review every migration in a development/staging database first.
+
+### 3. Configure the backend
 
 ```bash
 cd backend
@@ -51,19 +186,23 @@ cp .env.example .env
 npm install
 ```
 
-Configure `backend/.env` with actual project values.
+At minimum, configure the server-side values in `backend/.env`:
 
 ```env
 SUPABASE_URL=https://your-project.supabase.co
-SUPABASE_SERVICE_ROLE_KEY=your_service_role_key
+SUPABASE_SERVICE_ROLE_KEY=your_supabase_service_role_key
+FRONTEND_URL=http://localhost:3000
 PORT=5000
 NODE_ENV=development
-FRONTEND_URL=http://localhost:3000
-JWT_SECRET=replace_with_a_random_32_character_or_longer_secret
+JWT_SECRET=replace_with_a_random_secret_of_at_least_32_characters
 KHR_PER_USD=4100
 ```
 
-Next configure and start the frontend in another terminal.
+`backend/.env.example` documents optional Telegram, Google Drive, KHQR, demo-seeding, and migration variables. Keep the service-role key, JWT secret, Telegram bot token, and payment-provider credentials on the server only.
+
+### 4. Configure and start the frontend
+
+Open a second terminal:
 
 ```bash
 cd frontend
@@ -72,96 +211,121 @@ npm install
 npm run dev
 ```
 
-Start the API in the first terminal.
+The default frontend configuration is:
+
+```env
+NEXT_PUBLIC_API_URL=http://localhost:5000
+```
+
+Variables prefixed with `NEXT_PUBLIC_` are embedded into browser bundles and therefore must contain no secrets.
+
+### 5. Start the backend
+
+In the backend terminal:
 
 ```bash
-cd backend
 npm run dev
 ```
 
-The default application route redirects to the reference-matched manager workspace at `http://localhost:3000/dashboard/manager`. The API health endpoint is `http://localhost:5000/health`.
+The application is available at `http://localhost:3000`, and the unauthenticated API health endpoint is available at `http://localhost:5000/health`.
 
-## Sample data for UI testing
-
-After applying the schema and configuring the backend environment, seed the hosted or local Supabase project with safe, idempotent sample data. The seeder creates a `DEMO` building, four rooms, six clearly identified `.demo` student accounts, active assignments, current-month utility bills, attendance records, and maintenance tickets. Re-running it updates the same sample records instead of creating duplicates.
+### 6. Optional: load safe sample data
 
 ```bash
 cd backend
 npm run seed:sample
 ```
 
-Do not run the sample seeder in a production database containing real residence data unless the demonstration records are explicitly desired.
+The idempotent seeder creates clearly identified demonstration records. It should not be run against a production database unless those records are explicitly intended. Demo-account seeding uses password values supplied through environment variables.
 
-## Local Supabase backup and offline recovery
+## Useful commands
 
-Portable Bash and PowerShell backup/restore scripts are available under `scripts/`. They create a timestamped SQL export of the KSIT `public` schema and data, plus an integrity checksum. Generated backups remain ignored by Git in `backups/`.
-
-Read the complete [local Supabase backup and recovery guide](docs/LOCAL_SUPABASE_BACKUP.md) before restoring a backup. It includes Docker Desktop and `npx supabase start` setup, offline local restore commands, verification steps, and the guarded procedure for restoring a verified backup to a cloud project.
-
-## Authentication and roles
-
-The login endpoint verifies bcrypt password hashes in the `users.password_hash` field and returns a signed 12-hour bearer token. The frontend keeps the token in local storage under `ksit_session_token` and supplies it to the protected API. Before production deployment, configure a strong `JWT_SECRET`, HTTPS, Supabase row-level security policies, and an account provisioning process that creates bcrypt password hashes.
-
-| Role | Primary workspace |
-| --- | --- |
-| Admin | User roles, system governance, capacity, applications, and maintenance oversight. |
-| Manager | Buildings, rooms, applications, waterfall assignment, CSV roster export, billing, and operations reporting. |
-| Teacher | Room Magic QR verification and daily attendance recording. |
-| Student | Personal bills, KHQR references, maintenance tickets, attendance visibility, and annual application submission. |
-
-## API surface
-
-All operational endpoints require `Authorization: Bearer <token>` after sign-in. Mutating endpoints also enforce the appropriate role.
-
-| Method | Endpoint | Purpose |
-| --- | --- | --- |
-| `POST` | `/api/auth/login` | Password-based sign-in by email or Telegram ID. |
-| `GET` | `/api/auth/me` | Fetch the signed-in user profile. |
-| `GET` | `/api/dashboard/summary` | Capacity, occupancy, maintenance, applications, and attendance metrics. |
-| `GET`, `POST` | `/api/buildings` | Read buildings or create a building. |
-| `GET`, `POST` | `/api/rooms` | Read rooms or create a room with a unique Magic QR value. |
-| `GET`, `POST` | `/api/applications` | Read applications or submit a student application. |
-| `PATCH` | `/api/applications/:applicationId/review` | Mark an application under review, approved, or rejected. |
-| `POST` | `/api/applications/:applicationId/auto-assign` | Run waterfall bed allocation for an approved application. |
-| `GET`, `POST` | `/api/utility-bills` | Read room bills or create a dynamic split bill. |
-| `GET` | `/api/student-bills` | Read role-filtered individual bills and KHQR references. |
-| `PATCH` | `/api/student-bills/:studentBillId/payment` | Mark a bill paid with a transaction reference. |
-| `POST` | `/api/magic-qr/resolve` | Resolve a room Magic QR and its active residents. |
-| `POST` | `/api/attendance/scan` | Record attendance from a verified room QR. |
-| `GET` | `/api/attendance` | Read role-filtered attendance records. |
-| `GET`, `POST` | `/api/maintenance` | Read tickets or submit a Magic QR-linked maintenance request. |
-| `PATCH` | `/api/maintenance/:maintenanceId` | Move a ticket through its maintenance status and capture resolution notes. |
-| `GET` | `/api/users` | Admin-only user directory. |
-| `PATCH` | `/api/users/:userId/role` | Admin-only role update. |
-
-## KHQR integration boundary
-
-The bill service calculates the required amounts and creates a deterministic `KHQR` payment reference for each student. A production deployment should replace that reference generator with a secured backend-only integration to the institution’s approved Bakong/KHQR provider. Never place provider credentials in `NEXT_PUBLIC_*` variables.
-
-## Validation
-
-Run these commands before pushing changes.
+### Backend
 
 ```bash
 cd backend
-node --check server.js
-node --check controllers/domain.controller.js
-
-cd ../frontend
-npm run build
+npm run dev            # Development server with nodemon
+npm start              # Production-style Node.js server
+npm test               # Run backend tests
+npm run seed:sample    # Create/update safe sample records
 ```
 
-The production frontend build completes successfully in the supplied implementation. The backend health endpoint is intentionally available without database variables; all database-backed endpoints fail clearly with a `503` configuration message until Supabase variables are supplied.
-
-## GitHub handoff
-
-The repository is ready for review and push after providing local Supabase credentials. Inspect the pending diff, then commit and push from the repository root.
+### Frontend
 
 ```bash
-git status
-git add backend frontend supabase README.md system_design.md
-git commit -m "feat: complete KSIT dormitory operations platform"
-git push origin main
+cd frontend
+npm run dev            # Development server
+npm run lint           # ESLint
+npm run build          # Production build
+npm start              # Serve the production build
 ```
 
-Do not commit `.env`, `frontend/.env.local`, Supabase service-role keys, or JWT secrets.
+## API overview
+
+The REST API uses JSON and `Authorization: Bearer <token>` for protected requests.
+
+| Area | Representative endpoints |
+| --- | --- |
+| Authentication | `POST /api/auth/login`, `GET /api/auth/me`, Telegram registration/sign-in |
+| Users | `GET /api/users`, role and academic-profile operations |
+| Buildings and rooms | `GET/POST /api/buildings`, `GET/POST /api/rooms` |
+| Applications | Submission, review, approval, rejection, and assignment workflows |
+| Utility billing | Bill creation, resident split calculation, and payment updates |
+| Attendance | QR room resolution and role-filtered attendance records |
+| Maintenance | Ticket creation, triage, status transitions, and resolution notes |
+| Storage | Approved student, attendance, and billing document workflows |
+
+Refer to `backend/routes/` for the complete route surface and `backend/controllers/` for workflow behavior.
+
+## Security and deployment considerations
+
+- Never commit `.env` files, service-role keys, JWT secrets, bot tokens, payment-provider credentials, private keys, or real database dumps.
+- Use a generated, high-entropy `JWT_SECRET` and HTTPS in production.
+- Restrict CORS to trusted frontend origins.
+- Configure and review Supabase Row Level Security for every deployment model.
+- Apply least-privilege identities for operational database access.
+- Rotate credentials immediately if they are exposed in a repository or commit history.
+- Test migrations and backups in staging before production use. Backup scripts and recovery procedures are documented in `docs/LOCAL_SUPABASE_BACKUP.md`.
+- Add rate limiting, centralized audit logging, secret scanning, and dependency monitoring as deployment requirements.
+
+The included application is an implementation foundation. Institutions should complete privacy, accessibility, data-retention, payment, and local regulatory reviews before production deployment.
+
+## Roadmap
+
+- [ ] Institution-configurable academic terms and residence policies
+- [ ] Supabase Row Level Security hardening and deployment examples
+- [ ] Production Bakong/KHQR provider reference adapter
+- [ ] Notification delivery for applications, bills, and maintenance updates
+- [ ] Expanded audit trails and downloadable compliance reports
+- [ ] Automated end-to-end role workflow tests
+- [ ] Additional localization and accessibility improvements
+- [ ] Containerized and infrastructure-as-code deployment options
+
+## Contributing
+
+Contributions are welcome from developers, designers, educators, dormitory operators, translators, and security researchers.
+
+1. Search existing issues before opening a duplicate.
+2. Fork the repository and create a focused branch.
+3. Keep changes scoped and avoid destructive schema or route changes.
+4. Add or update tests for behavior changes.
+5. Run backend tests and the frontend lint/build checks.
+6. Never include credentials or personal student data in code, issues, fixtures, or screenshots.
+7. Open a pull request with the problem, implementation, migration impact, and validation steps.
+
+Small, well-documented pull requests are preferred. Bug reports, accessibility improvements, localization help, documentation, and deployment guides are all valuable contributions.
+
+## Evaluation checklist
+
+Reviewers can quickly validate the project by:
+
+1. Inspecting the architecture and domain schema in this README and `system_design.md`.
+2. Applying `supabase/schema.sql` to a development Supabase project.
+3. Copying the two environment examples and starting both applications.
+4. Running `npm test` in `backend/`.
+5. Running `npm run build` in `frontend/`.
+6. Exercising the four dashboards and the application, assignment, billing, QR attendance, and maintenance workflows with safe sample data.
+
+## License
+
+Distributed under the [MIT License](LICENSE). Copyright © 2026 Chea Yenneang.
