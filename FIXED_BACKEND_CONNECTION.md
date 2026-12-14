@@ -35,14 +35,14 @@ The backend can now connect to Supabase successfully!
 
 ### Backend (.env)
 ```env
-SUPABASE_URL=https://ukdpgzbzrzosbxvsxifc.supabase.co
-SUPABASE_ANON_KEY=sb_secret_tee7Q1MZ1HMe2GKLZLDVIw_ExC58Qub
+SUPABASE_URL=https://your-project.supabase.co
+SUPABASE_ANON_KEY=your_supabase_anon_key
 ```
 
 ### Frontend (.env.local)
 ```env
-NEXT_PUBLIC_SUPABASE_URL=https://ukdpgzbzrzosbxvsxifc.supabase.co
-NEXT_PUBLIC_SUPABASE_ANON_KEY=sb_publishable_QpFoATIdqsnRnQC1TfPO9A_mOaJGDzi
+NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_publishable_key
 ```
 
 ## Test the System Now!
@@ -78,7 +78,7 @@ You should see the beautiful KSIT Dormitory landing page!
 The database tables don't exist yet. Follow these steps:
 
 1. **Go to Supabase SQL Editor:**
-   https://supabase.com/dashboard/project/ukdpgzbzrzosbxvsxifc/editor
+   https://supabase.com/dashboard/project/your-project/editor
 
 2. **Create New Query**
 
@@ -194,4 +194,4 @@ npm run dev
 **Your URLs:**
 - Frontend: http://localhost:3000
 - Backend: http://localhost:5000
-- Supabase: https://supabase.com/dashboard/project/ukdpgzbzrzosbxvsxifc
+- Supabase: https://supabase.com/dashboard/project/your-project

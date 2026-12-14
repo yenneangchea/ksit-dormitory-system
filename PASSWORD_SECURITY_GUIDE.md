@@ -78,7 +78,7 @@ npm run hash-passwords
 Check your `backend/.env` file:
 
 ```env
-JWT_SECRET=ksit-dormitory-secret-key-2025-2026-minimum-32-chars
+JWT_SECRET=replace_with_a_random_32_character_or_longer_secret
 ```
 
 **Security Note:** In production, use a strong, randomly generated secret:

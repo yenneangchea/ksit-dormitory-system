@@ -4,7 +4,7 @@ The API key I have is incomplete. Follow these steps to get the correct key:
 
 ## Step 1: Go to Your Supabase Dashboard
 
-Open: https://supabase.com/dashboard/project/ukdpgzbzrzosbxvsxifc
+Open: https://supabase.com/dashboard/project/your-project
 
 ## Step 2: Navigate to Project Settings
 
@@ -15,12 +15,12 @@ Open: https://supabase.com/dashboard/project/ukdpgzbzrzosbxvsxifc
 
 Look for **Project API keys** section:
 
-- **Project URL:** `https://ukdpgzbzrzosbxvsxifc.supabase.co` ✅ (We have this)
+- **Project URL:** `https://your-project.supabase.co` ✅ (We have this)
 - **anon public:** This is what we need! It's a long JWT token starting with `eyJ...`
 
 It should look like:
 ```
-eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVrZHBnemJ6cnpvc2J4dnN4aWZjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3MzU1NTM0OTgsImV4cCI6MjA1MTEyOTQ5OH0.XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InlvdXItcHJvamVjdCIsInJvbGUiOiJhbm9uIn0.XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
 ```
 
 ## Step 4: Update the Backend .env File
@@ -43,7 +43,7 @@ npm start
 
 ---
 
-**What you provided was:** `sb_publishable_QpFoATIdqsnRnQC1TfPO9A_mOaJGDzi`
+**What you provided was:** `your_supabase_publishable_key`
 
 This appears to be a different type of key. We need the **JWT anon key** that's much longer.
 

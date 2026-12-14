@@ -109,7 +109,7 @@ test('student document uploads preserve the completed form values needed for PDF
   assert.match(wizard, /function preserveCurrentForm\(\)/);
   assert.match(wizard, /const snapshot = pendingFormSnapshot\.current/);
   assert.match(wizard, /setForm\(snapshot\?\.form \|\| initialForm\(latest\)\)/);
-  assert.match(wizard, /preserveCurrentForm\(\);\n    setApplication\(response\.data\);/);
+  assert.match(wizard, /preserveCurrentForm\(\);\r?\n    setApplication\(response\.data\);/);
 });
 
 test('hybrid storage keeps document uploads in Supabase and syncs approved archives through server-only Google Drive credentials', () => {
