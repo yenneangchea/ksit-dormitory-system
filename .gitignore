@@ -53,6 +53,12 @@ coverage/
 *.db
 *.sqlite
 *.sqlite3
+*.dump.sql
+*_backup_*.sql
+dump-*.sql
+
+# Temporary merge conflict archive
+_merged_conflicts_from_C/
 
 # Misc
 .vercel
